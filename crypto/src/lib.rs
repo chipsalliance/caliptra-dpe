@@ -623,6 +623,23 @@ pub trait Crypto {
         info: &[u8],
     ) -> Result<ExportedCdiHandle, CryptoError>;
 
+    /// Derive the stable CDI used by CertifyStableKey and SignStableKey.
+    ///
+    /// Starting from the initial CDI, one KDF step is applied per entry of `node_infos`, which
+    /// are ordered from the root node to the current node. The result does not depend on any
+    /// measurement digest.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_infos` - Per-node `info` inputs of the stable CDI derivation
+    fn derive_stable_cdi(
+        &mut self,
+        node_infos: &[&[u8]],
+    ) -> Result<&mut dyn CdiManager, CryptoError> {
+        let _ = node_infos;
+        Err(CryptoError::NotImplemented)
+    }
+
     /// CFI wrapper around derive_cdi
     ///
     /// To implement this function, you need to add the

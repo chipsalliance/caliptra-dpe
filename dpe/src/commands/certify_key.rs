@@ -136,6 +136,22 @@ impl CommandExecution for CertifyKeyCommand<'_> {
         locality: u32,
         out: &mut dyn ResponseBuffer,
     ) -> Result<usize, DpeErrorCode> {
+        self.certify(dpe, env, locality, out, false)
+    }
+}
+
+impl CertifyKeyCommand<'_> {
+    /// Certifies a key, deriving the CDI with `stable-cdi-derivation` instead of
+    /// `dice-derivation` when `stable` is set.
+    #[inline(never)]
+    pub(super) fn certify(
+        &self,
+        dpe: &mut DpeInstance,
+        env: &mut dyn DpeEnv,
+        locality: u32,
+        out: &mut dyn ResponseBuffer,
+        stable: bool,
+    ) -> Result<usize, DpeErrorCode> {
         let (handle, format, label) = match *self {
             #[cfg(feature = "p256")]
             CertifyKeyCommand::P256(cmd) => (&cmd.handle, cmd.format, cmd.label.as_slice()),
@@ -188,6 +204,7 @@ impl CommandExecution for CertifyKeyCommand<'_> {
                 .state()
                 .flags
                 .contains(DpeFlags::MARK_DICE_EXTENSIONS_CRITICAL),
+            stable_cdi: stable,
         };
 
         let response_header = self.response_header();

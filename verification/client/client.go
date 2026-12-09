@@ -60,6 +60,8 @@ type DPEClient interface {
 	SignRaw(handle *ContextHandle, label []byte, rawData []byte) (*DPESignedHash, error)
 	SignRawWithContext(handle *ContextHandle, label []byte, context []byte, message []byte) (*DPESignedHash, error)
 	UpdateContextMeasurement(parentHandle *ContextHandle, inputData []byte, tciType uint32) (*UpdateContextMeasurementResp, error)
+	CertifyStableKey(handle *ContextHandle, label []byte, format CertifyKeyFormat, svnOverrides []SvnOverride) (*CertifiedKey, error)
+	SignStableKey(handle *ContextHandle, label []byte, flags SignFlags, toBeSigned []byte, svnOverrides []SvnOverride) (*DPESignedHash, error)
 }
 
 // NewClient returns a new DPE client

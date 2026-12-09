@@ -5,7 +5,10 @@ Abstract:
     DPE reponses and serialization.
 --*/
 use crate::{
-    commands::{CertifyKeyCommand, Command, DeriveContextCmd, SignCommand},
+    commands::{
+        CertifyKeyCommand, CertifyStableKeyCommand, Command, DeriveContextCmd, SignCommand,
+        SignStableKeyCommand,
+    },
     context::ContextHandle,
     error::{DpeErrorCode, InternalErrorCode},
     AlignedBuf, DpeProfile, CURRENT_PROFILE_MAJOR_VERSION, CURRENT_PROFILE_MINOR_VERSION,
@@ -87,7 +90,8 @@ impl Response {
 
         let r = match cmd {
             #[cfg(feature = "p256")]
-            Command::CertifyKey(CertifyKeyCommand::P256(_)) => {
+            Command::CertifyKey(CertifyKeyCommand::P256(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::P256(_)) => {
                 Response::CertifyKey(CertifyKeyResp::P256(
                     CertifyKeyP256Resp::try_read_from_prefix(bytes)
                         .map_err(|_| DpeErrorCode::InvalidArgument)?
@@ -95,7 +99,8 @@ impl Response {
                 ))
             }
             #[cfg(feature = "p384")]
-            Command::CertifyKey(CertifyKeyCommand::P384(_)) => {
+            Command::CertifyKey(CertifyKeyCommand::P384(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::P384(_)) => {
                 Response::CertifyKey(CertifyKeyResp::P384(
                     CertifyKeyP384Resp::try_read_from_prefix(bytes)
                         .map_err(|_e| DpeErrorCode::InvalidArgument)?
@@ -103,7 +108,8 @@ impl Response {
                 ))
             }
             #[cfg(feature = "ml-dsa")]
-            Command::CertifyKey(CertifyKeyCommand::Mldsa87(_)) => {
+            Command::CertifyKey(CertifyKeyCommand::Mldsa87(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::Mldsa87(_)) => {
                 Response::CertifyKey(CertifyKeyResp::Mldsa87(
                     CertifyKeyMldsa87Resp::try_read_from_prefix(bytes)
                         .map_err(|_| DpeErrorCode::InvalidArgument)?
@@ -149,29 +155,41 @@ impl Response {
                     .0,
             ),
             #[cfg(feature = "p256")]
-            Command::Sign(SignCommand::P256(_)) => Response::Sign(SignResp::P256(
-                SignP256Resp::try_read_from_prefix(bytes)
-                    .map_err(|_| DpeErrorCode::InvalidArgument)?
-                    .0,
-            )),
+            Command::Sign(SignCommand::P256(_))
+            | Command::SignStableKey(SignStableKeyCommand::P256(_)) => {
+                Response::Sign(SignResp::P256(
+                    SignP256Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "p384")]
-            Command::Sign(SignCommand::P384(_)) => Response::Sign(SignResp::P384(
-                SignP384Resp::try_read_from_prefix(bytes)
-                    .map_err(|_| DpeErrorCode::InvalidArgument)?
-                    .0,
-            )),
+            Command::Sign(SignCommand::P384(_))
+            | Command::SignStableKey(SignStableKeyCommand::P384(_)) => {
+                Response::Sign(SignResp::P384(
+                    SignP384Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "ml-dsa")]
-            Command::Sign(SignCommand::Mldsa87(_)) => Response::Sign(SignResp::Mldsa87(
-                SignMlDsaResp::try_read_from_prefix(bytes)
-                    .map_err(|_| DpeErrorCode::InvalidArgument)?
-                    .0,
-            )),
+            Command::Sign(SignCommand::Mldsa87(_))
+            | Command::SignStableKey(SignStableKeyCommand::Mldsa87(_)) => {
+                Response::Sign(SignResp::Mldsa87(
+                    SignMlDsaResp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "ml-dsa")]
-            Command::Sign(SignCommand::Mldsa87Raw(_)) => Response::Sign(SignResp::Mldsa87(
-                SignMlDsaResp::try_read_from_prefix(bytes)
-                    .map_err(|_| DpeErrorCode::InvalidArgument)?
-                    .0,
-            )),
+            Command::Sign(SignCommand::Mldsa87Raw(_))
+            | Command::SignStableKey(SignStableKeyCommand::Mldsa87Raw(_)) => {
+                Response::Sign(SignResp::Mldsa87(
+                    SignMlDsaResp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             Command::UpdateContextMeasurement(_) => Response::UpdateContextMeasurement(
                 UpdateContextMeasurementResp::try_read_from_prefix(bytes)
                     .map_err(|_| DpeErrorCode::InvalidArgument)?

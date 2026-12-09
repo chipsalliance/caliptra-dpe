@@ -2,7 +2,7 @@
 use super::CommandExecution;
 use crate::{
     context::{ContextHandle, ContextType},
-    dpe_instance::{DpeEnv, DpeInstance},
+    dpe_instance::{DpeEnv, DpeInstance, StableCdiInfos},
     error::{DpeErrorCode, InternalErrorCode},
     okref, DpeProfile,
 };
@@ -55,12 +55,12 @@ bitflags! {
 }
 
 #[cfg(feature = "ml-dsa")]
-const MLDSA87_RAW_MAX_SIZE: usize = 1024;
+pub(super) const MLDSA87_RAW_MAX_SIZE: usize = 1024;
 
 #[cfg(feature = "ml-dsa")]
 #[repr(C, align(4))]
 #[derive(Debug, PartialEq, Eq, IntoBytes, FromBytes, Immutable, KnownLayout)]
-struct SignMldsa87Header {
+pub(super) struct SignMldsa87Header {
     pub handle: ContextHandle,
     pub label: [u8; 48],
     pub flags: SignFlags,
@@ -166,6 +166,22 @@ impl CommandExecution for SignCommand<'_> {
         locality: u32,
         out: &mut dyn ResponseBuffer,
     ) -> Result<usize, DpeErrorCode> {
+        self.sign_with(dpe, env, locality, out, false)
+    }
+}
+
+impl SignCommand<'_> {
+    /// Signs with a key derived from the CDI of `dice-derivation`, or from `stable-cdi-derivation`
+    /// when `stable` is set.
+    #[inline(never)]
+    pub(super) fn sign_with(
+        &self,
+        dpe: &mut DpeInstance,
+        env: &mut dyn DpeEnv,
+        locality: u32,
+        out: &mut dyn ResponseBuffer,
+        stable: bool,
+    ) -> Result<usize, DpeErrorCode> {
         let (handle, label, data) = match *self {
             #[cfg(feature = "p256")]
             SignCommand::P256(cmd) => (
@@ -226,7 +242,7 @@ impl CommandExecution for SignCommand<'_> {
             }
         }
 
-        let sig = sign(dpe, env, idx, label, &data);
+        let sig = sign(dpe, env, idx, label, &data, stable);
         let sig_ref = okref(&sig)?;
 
         // Rotate the handle if it isn't the default context.
@@ -298,16 +314,23 @@ fn write_response(bytes: &[u8], out: &mut dyn ResponseBuffer) -> Result<usize, D
 /// * `env` - DPE environment containing Crypto and Platform implementations
 /// * `idx` - The index of the context where the measurement hash is computed from
 /// * `digest` - The data to be signed
+/// * `stable` - Derive the CDI with `stable-cdi-derivation` instead of `dice-derivation`
 fn sign(
     dpe: &mut DpeInstance,
     env: &mut dyn DpeEnv,
     idx: usize,
     label: &[u8],
     data: &SignData,
+    stable: bool,
 ) -> Result<Signature, DpeErrorCode> {
     let mut sig = Signature::zeroed(env.crypto().signature_algorithm());
-    let cdi_digest = dpe.compute_measurement_hash(env, idx)?;
-    let cdi = env.crypto().derive_cdi(&cdi_digest, b"DPE")?;
+    let cdi = if stable {
+        let infos = StableCdiInfos::new(&env.state().contexts, idx)?;
+        infos.derive(env.crypto())?
+    } else {
+        let cdi_digest = dpe.compute_measurement_hash(env, idx)?;
+        env.crypto().derive_cdi(&cdi_digest, b"DPE")?
+    };
     let profile = dpe.profile;
     let context = profile.key_context();
     let key_pair = cdi.derive_key_pair(label, context);

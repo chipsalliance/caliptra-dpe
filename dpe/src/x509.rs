@@ -7,7 +7,7 @@
 
 use crate::{
     context::{Context, ContextHandle, RootToChildIter},
-    dpe_instance::DpeEnv,
+    dpe_instance::{DpeEnv, StableCdiInfos},
     error::{DpeErrorCode, InternalErrorCode},
     tci::{TciMeasurement, TciNodeData},
     DpeInstance, DpeProfile,
@@ -22,7 +22,7 @@ use caliptra_dpe_crypto::ecdsa::curve_384::{self, EcdsaPub384};
 #[cfg(any(feature = "p256", feature = "p384"))]
 use caliptra_dpe_crypto::ecdsa::EcdsaPubKey;
 use caliptra_dpe_crypto::{
-    ecdsa::EcdsaSignature, CryptoError, CryptoSuite, PubKey, SignData, Signature,
+    ecdsa::EcdsaSignature, CryptoError, CryptoSuite, Digest, PubKey, SignData, Signature,
     MAX_EXPORTED_CDI_SIZE,
 };
 #[cfg(not(feature = "disable_x509"))]
@@ -132,6 +132,8 @@ pub struct MeasurementData<'a> {
     pub label: &'a [u8],
     pub is_ca: bool,
     pub supports_recursive: bool,
+    /// Add the `id-dpe-keyderivation-svn-only` extension
+    pub svn_only: bool,
     pub subject_key_identifier: [u8; MAX_KEY_IDENTIFIER_SIZE],
     pub authority_key_identifier: [u8; MAX_KEY_IDENTIFIER_SIZE],
     pub subject_alt_name: Option<SubjectAltName>,
@@ -379,6 +381,10 @@ impl CertWriter<'_> {
 
     // tcg-dice-Ueid 2.23.133.5.4.4
     const UEID_OID: &'static [u8] = &[0x67, 0x81, 0x05, 0x05, 0x04, 0x04];
+
+    // id-dpe-keyderivation-svn-only. PLACEHOLDER 1.3.6.1.4.1.42623.1.4 until OCP assigns the OID.
+    const KEYDERIVATION_SVN_ONLY_OID: &'static [u8] =
+        &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0xCC, 0x7F, 0x01, 0x04];
 
     // tcg-dice-kp-eca 2.23.133.5.4.100.12
     const ECA_OID: &'static [u8] = &[0x67, 0x81, 0x05, 0x05, 0x04, 0x64, 0x0C];
@@ -1009,6 +1015,9 @@ impl CertWriter<'_> {
             w.encode_subject_key_identifier_extension(measurements, is_x509);
             w.encode_authority_key_identifier_extension(measurements, is_x509);
             w.encode_subject_alt_name_extension(measurements);
+            if measurements.svn_only {
+                w.encode_extension(Self::KEYDERIVATION_SVN_ONLY_OID, false, |_| {});
+            }
             Ok(())
         })
     }
@@ -1547,6 +1556,13 @@ enum CertificateType {
     Exported,
 }
 
+/// What the CDI used to derive the certified key is computed from.
+#[allow(clippy::large_enum_variant)]
+enum CdiInput {
+    Measurement(Digest),
+    Stable(StableCdiInfos),
+}
+
 /// Arguments for DPE cert or CSR creation.
 pub(crate) struct CreateDpeCertArgs<'a> {
     /// Used by DPE to compute measurement digest
@@ -1563,6 +1579,8 @@ pub(crate) struct CreateDpeCertArgs<'a> {
     pub ueid: &'a [u8],
     /// DICE extensions are marked as critical
     pub dice_extensions_are_critical: bool,
+    /// Derive the CDI with `stable-cdi-derivation` instead of from the measurement digest
+    pub stable_cdi: bool,
 }
 
 /// Results for DPE cert or CSR creation.
@@ -1814,27 +1832,40 @@ fn create_dpe_cert_or_csr(
     let parent_idx = env
         .state()
         .get_active_context_pos(args.handle, args.locality)?;
-    let digest = dpe.compute_measurement_hash(env, parent_idx)?;
+    // Measurement digests are not inputs to the stable CDI.
+    let cdi_input = if args.stable_cdi {
+        CdiInput::Stable(StableCdiInfos::new(&env.state().contexts, parent_idx)?)
+    } else {
+        CdiInput::Measurement(dpe.compute_measurement_hash(env, parent_idx)?)
+    };
     let (crypto, platform, state) = env.get();
 
     let mut exported_cdi_handle = None;
 
-    let pub_key_res = match cert_type {
-        CertificateType::Exported => {
-            let exported_handle = crypto.derive_exported_cdi(&digest, args.cdi_label)?;
-            exported_cdi_handle = Some(exported_handle);
-            crypto
-                .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
-                .public_key(&mut out_result.pub_key)
-        }
-        CertificateType::Leaf => crypto.derive_pub_key(
-            &digest,
-            args.cdi_label,
-            args.key_label,
-            args.context,
-            &mut out_result.pub_key,
-        ),
-    };
+    let pub_key_res =
+        match (&cert_type, &cdi_input) {
+            (CertificateType::Exported, CdiInput::Measurement(digest)) => {
+                let exported_handle = crypto.derive_exported_cdi(digest, args.cdi_label)?;
+                exported_cdi_handle = Some(exported_handle);
+                crypto
+                    .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
+                    .public_key(&mut out_result.pub_key)
+            }
+            (CertificateType::Leaf, CdiInput::Measurement(digest)) => crypto.derive_pub_key(
+                digest,
+                args.cdi_label,
+                args.key_label,
+                args.context,
+                &mut out_result.pub_key,
+            ),
+            (CertificateType::Leaf, CdiInput::Stable(infos)) => infos
+                .derive(crypto)?
+                .derive_pub_key(args.key_label, args.context, &mut out_result.pub_key),
+            // The stable CDI SHALL NOT be exported.
+            (CertificateType::Exported, CdiInput::Stable(_)) => {
+                return Err(DpeErrorCode::InvalidArgument)
+            }
+        };
     let pub_key_ok = pub_key_res.is_ok();
     #[cfg(feature = "cfi")]
     let pub_key_ok = cfi_launder(pub_key_ok);
@@ -1877,6 +1908,7 @@ fn create_dpe_cert_or_csr(
         label: args.ueid,
         is_ca,
         supports_recursive,
+        svn_only: args.stable_cdi,
         subject_key_identifier,
         authority_key_identifier,
         subject_alt_name,
@@ -1896,14 +1928,22 @@ fn create_dpe_cert_or_csr(
                     .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
                     .sign(&SignData::ResponseBuffer(buf, range), out)
             } else {
-                crypto.sign_with_derived(
-                    &digest,
-                    args.cdi_label,
-                    args.key_label,
-                    args.context,
-                    &SignData::ResponseBuffer(buf, range),
-                    out,
-                )
+                match &cdi_input {
+                    CdiInput::Measurement(digest) => crypto.sign_with_derived(
+                        digest,
+                        args.cdi_label,
+                        args.key_label,
+                        args.context,
+                        &SignData::ResponseBuffer(buf, range),
+                        out,
+                    ),
+                    CdiInput::Stable(infos) => infos.derive(crypto)?.sign_with_derived(
+                        args.key_label,
+                        args.context,
+                        &SignData::ResponseBuffer(buf, range),
+                        out,
+                    ),
+                }
             }
         } else {
             crypto.sign_with_alias(&SignData::ResponseBuffer(buf, range), out)
@@ -2186,6 +2226,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -2475,6 +2516,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(subject_alt_name),
@@ -2601,6 +2643,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(subject_alt_name),
@@ -2864,6 +2907,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: [0xBB; MAX_KEY_IDENTIFIER_SIZE],
             authority_key_identifier: [0xCC; MAX_KEY_IDENTIFIER_SIZE],
             subject_alt_name: None,
@@ -3025,6 +3069,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(1, &contexts).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: [0xBB; MAX_KEY_IDENTIFIER_SIZE],
             authority_key_identifier: [0xCC; MAX_KEY_IDENTIFIER_SIZE],
             subject_alt_name: None,
@@ -3334,6 +3379,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: false,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: None,
@@ -3451,6 +3497,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3564,6 +3611,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3678,6 +3726,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3774,6 +3823,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3874,6 +3924,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3987,6 +4038,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {

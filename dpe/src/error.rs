@@ -184,6 +184,9 @@ pub enum DpeErrorCode {
     X509InvalidState = 0x87,
     X509SkipsExhausted = 0x88,
     X509InvalidWidth = 0x89,
+    // Stable identity extension. The OCP spec numbers these 0x86 and 0x87, which are taken above.
+    InvalidSvnOverride = 0x8A,
+    Unauthorized = 0x8B,
     X509AlgorithmMismatch = 0x90,
     MaxTcis = 0x91,
     InvalidMutRefBuf = 0x92,
@@ -265,6 +268,8 @@ impl Display for DpeErrorCode {
             Self::InvalidResponseBuf => f.write_str("invalid response buffer"),
             Self::UninitializedResponseHeader => f.write_str("uninitialized response header"),
             Self::InvalidParentLocality => f.write_str("invalid parent locality"),
+            Self::InvalidSvnOverride => f.write_str("invalid SVN override"),
+            Self::Unauthorized => f.write_str("unauthorized"),
             Self::Platform(e) => write!(f, "platform error: {e}"),
             Self::Crypto(e) => write!(f, "crypto error: {e}"),
             Self::Validation(e) => write!(f, "validation error: {e}"),

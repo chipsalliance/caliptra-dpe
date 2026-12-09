@@ -47,6 +47,39 @@ pub fn hkdf_derive_cdi(
     }
 }
 
+/// Derives the stable CDI by chaining HKDF over `node_infos`, root node first.
+///
+/// The software implementation has no hardware root secret, so `CDI_0` is all zeros.
+pub fn hkdf_derive_stable_cdi(
+    algs: SignatureAlgorithm,
+    node_infos: &[&[u8]],
+) -> Result<Vec<u8>, CryptoError> {
+    macro_rules! chain {
+        ($hash:ty, $size:expr) => {{
+            let mut cdi = [0u8; $size];
+            for info in node_infos {
+                let mut next = [0u8; $size];
+                Hkdf::<$hash>::new(None, &cdi).expand(info, &mut next)?;
+                cdi = next;
+            }
+            cdi.to_vec()
+        }};
+    }
+
+    Ok(match algs {
+        SignatureAlgorithm::Ecdsa(EcdsaAlgorithm::Bit256) => {
+            chain!(Sha256, EcdsaAlgorithm::Bit256.curve_size())
+        }
+        SignatureAlgorithm::Ecdsa(EcdsaAlgorithm::Bit384) => {
+            chain!(Sha384, EcdsaAlgorithm::Bit384.curve_size())
+        }
+        #[cfg(feature = "ml-dsa")]
+        SignatureAlgorithm::Mldsa(MldsaAlgorithm::Mldsa87) => {
+            chain!(Sha256, MldsaAlgorithm::Mldsa87.seed_size())
+        }
+    })
+}
+
 pub fn hkdf_get_priv_key(
     algs: SignatureAlgorithm,
     cdi: &[u8],

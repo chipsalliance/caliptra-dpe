@@ -139,6 +139,10 @@ struct Args {
     #[arg(long)]
     supports_cdi_export: bool,
 
+    /// Supports the CertifyStableKey and SignStableKey vendor commands
+    #[arg(long)]
+    supports_stable_identity: bool,
+
     /// Mark DICE extensions as critical
     #[arg(long)]
     mark_dice_extensions_critical: bool,
@@ -176,6 +180,7 @@ fn main() -> std::io::Result<()> {
         args.supports_retain_parent_context,
     );
     support.set(Support::CDI_EXPORT, args.supports_cdi_export);
+    support.set(Support::STABLE_IDENTITY, args.supports_stable_identity);
 
     let mut flags = DpeFlags::empty();
     flags.set(

@@ -31,6 +31,7 @@ disable_recursive = []
 disable_retain_parent_context = []
 disable_rotate_context = []
 disable_simulation = []
+disable_stable_identity = []
 disable_x509 = []
 log = ["dep:log"]
 

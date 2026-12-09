@@ -16,6 +16,9 @@ pub struct TciNodeData {
 }
 
 impl TciNodeData {
+    /// Size of [`Self::stable_cdi_info`].
+    pub const STABLE_CDI_INFO_SIZE: usize = 26;
+
     pub const fn new() -> TciNodeData {
         TciNodeData {
             tci_type: 0,
@@ -24,6 +27,18 @@ impl TciNodeData {
             locality: 0,
             svn: 0,
         }
+    }
+
+    /// Node encoding for `ocp.derive.stable-cdi-*`, using this node's SVN as its Stable SVN.
+    ///
+    /// `LE32(len(VENDOR)) || LE32(len(MODEL)) || LE32(TYPE) || LE32(SVN) || "DPE_STABLE"`. This
+    /// implementation records no Vendor or Model, so both have length 0.
+    pub fn stable_cdi_info(&self) -> [u8; Self::STABLE_CDI_INFO_SIZE] {
+        let mut info = [0u8; Self::STABLE_CDI_INFO_SIZE];
+        info[8..12].copy_from_slice(&self.tci_type.to_le_bytes());
+        info[12..16].copy_from_slice(&self.svn.to_le_bytes());
+        info[16..].copy_from_slice(b"DPE_STABLE");
+        info
     }
 }
 

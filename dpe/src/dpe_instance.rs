@@ -12,14 +12,15 @@ use crate::{
     error::{DpeErrorCode, InternalErrorCode},
     response::{GetProfileResp, NewHandleResp, Response, ResponseHdr},
     support::Support,
-    tci::TciMeasurement,
-    AlignedBuf, DpeProfile, State,
+    tci::{TciMeasurement, TciNodeData},
+    AlignedBuf, DpeProfile, State, MAX_HANDLES,
 };
+use arrayvec::ArrayVec;
 #[cfg(feature = "cfi")]
 use caliptra_cfi_derive::cfi_impl_fn;
 #[cfg(feature = "cfi")]
 use caliptra_cfi_lib::{cfi_assert, cfi_assert_bool, cfi_assert_eq, cfi_launder};
-use caliptra_dpe_crypto::{CryptoSuite, Digest};
+use caliptra_dpe_crypto::{CdiManager, CryptoError, CryptoSuite, Digest};
 use caliptra_dpe_platform::Platform;
 #[cfg(not(feature = "disable_internal_dice"))]
 use caliptra_dpe_platform::MAX_CHUNK_SIZE;
@@ -177,6 +178,8 @@ impl DpeInstance {
             Command::DestroyCtx(cmd) => cmd.execute(self, env, locality),
             Command::GetCertificateChain(cmd) => cmd.execute(self, env, locality),
             Command::UpdateContextMeasurement(cmd) => cmd.execute(self, env, locality),
+            Command::CertifyStableKey(cmd) => cmd.execute(self, env, locality),
+            Command::SignStableKey(cmd) => cmd.execute(self, env, locality),
         };
 
         match resp {
@@ -390,6 +393,32 @@ impl DpeInstance {
         }
 
         Ok(hasher.finish()?)
+    }
+}
+
+/// Per-node inputs of the stable CDI derivation for the Context TCB ending at a leaf context.
+///
+/// Measurement digests are not inputs; each node contributes only its type and Stable SVN.
+pub(crate) struct StableCdiInfos(ArrayVec<[u8; TciNodeData::STABLE_CDI_INFO_SIZE], MAX_HANDLES>);
+
+impl StableCdiInfos {
+    /// Collects the node encodings from the root context to `leaf_idx`.
+    pub fn new(contexts: &[Context], leaf_idx: usize) -> Result<Self, DpeErrorCode> {
+        let mut infos = ArrayVec::new();
+        for context in RootToChildIter::new(leaf_idx, contexts)? {
+            infos
+                .try_push(context.tci.stable_cdi_info())
+                .map_err(|_| DpeErrorCode::from(InternalErrorCode::TciNodeCountExceeded))?;
+        }
+        Ok(Self(infos))
+    }
+
+    pub fn derive<'a>(
+        &self,
+        crypto: &'a mut dyn CryptoSuite,
+    ) -> Result<&'a mut dyn CdiManager, CryptoError> {
+        let info_refs: ArrayVec<&[u8], MAX_HANDLES> = self.0.iter().map(|i| i.as_slice()).collect();
+        crypto.derive_stable_cdi(&info_refs)
     }
 }
 

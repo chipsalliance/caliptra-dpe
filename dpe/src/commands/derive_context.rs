@@ -392,6 +392,7 @@ impl CommandExecution for DeriveContextCmd {
                         context: profile_descriptor,
                         ueid,
                         dice_extensions_are_critical: env.state().flags.contains(DpeFlags::MARK_DICE_EXTENSIONS_CRITICAL),
+                        stable_cdi: false,
                     };
                     let mut result = CreateDpeCertResult::zeroed(dpe.profile);
                     create_exported_dpe_cert(&args, dpe, env, &mut cert_view, &mut result)?;
