@@ -12,15 +12,14 @@ use crate::{
     error::{DpeErrorCode, InternalErrorCode},
     response::{GetProfileResp, NewHandleResp, Response, ResponseHdr},
     support::Support,
-    tci::{TciMeasurement, TciNodeData},
-    AlignedBuf, DpeProfile, State, MAX_HANDLES,
+    tci::TciMeasurement,
+    AlignedBuf, DpeProfile, State,
 };
-use arrayvec::ArrayVec;
 #[cfg(feature = "cfi")]
 use caliptra_cfi_derive::cfi_impl_fn;
 #[cfg(feature = "cfi")]
 use caliptra_cfi_lib::{cfi_assert, cfi_assert_bool, cfi_assert_eq, cfi_launder};
-use caliptra_dpe_crypto::{CdiManager, CryptoError, CryptoSuite, Digest};
+use caliptra_dpe_crypto::{CryptoSuite, Digest};
 use caliptra_dpe_platform::Platform;
 #[cfg(not(feature = "disable_internal_dice"))]
 use caliptra_dpe_platform::MAX_CHUNK_SIZE;
@@ -322,19 +321,30 @@ impl DpeInstance {
         Ok(())
     }
 
-    /// Compute measurement hash for a child node.
+    /// Compute the digest that a CDI is derived from for a child node.
     ///
     /// Goes up the TciNodeData chain hashing each along the way until it gets to the root node.
+    ///
+    /// With `stable` clear this is the measurement hash of `dice-derivation`. With `stable` set
+    /// it is the input of the stable CDI, `derive_cdi(digest, STABLE_CDI_LABEL)`: measurement
+    /// digests and internal inputs are left out and each node contributes only its stable CDI
+    /// node encoding, that is its type and Stable SVN.
+    ///
+    /// NOTE: `ocp.derive.stable-cdi-*` as currently drafted applies one KDF step per node
+    /// instead. This hashes the same node encodings in the same order and applies a single KDF
+    /// step, which needs no dedicated crypto primitive.
     ///
     /// # Arguments
     ///
     /// * `env` - DPE environment containing Crypto and Platform implementations
     /// * `start_idx` - index of the leaf context
+    /// * `stable` - compute the input of the stable CDI instead of the measurement hash
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
-    pub(crate) fn compute_measurement_hash(
+    pub(crate) fn compute_cdi_input_hash(
         &mut self,
         env: &mut dyn DpeEnv,
         start_idx: usize,
+        stable: bool,
     ) -> Result<Digest, DpeErrorCode> {
         let (crypto, platform, state) = env.get();
         let hasher = crypto.hasher()?;
@@ -345,6 +355,10 @@ impl DpeInstance {
 
         // Hash each node.
         for context in RootToChildIter::new(start_idx, &state.contexts)? {
+            if stable {
+                hasher.update(&context.tci.stable_cdi_info())?;
+                continue;
+            }
             hasher.update(context.tci.as_bytes())?;
 
             // Check if any context uses internal inputs
@@ -396,30 +410,8 @@ impl DpeInstance {
     }
 }
 
-/// Derives the stable CDI for the Context TCB ending at the context at `leaf_idx`.
-///
-/// Measurement digests are not inputs; each node from the root context to the leaf contributes
-/// only its type and Stable SVN.
-#[inline(never)]
-pub(crate) fn derive_stable_cdi<'a>(
-    crypto: &'a mut dyn CryptoSuite,
-    contexts: &[Context],
-    leaf_idx: usize,
-) -> Result<&'a mut dyn CdiManager, DpeErrorCode> {
-    let mut infos: ArrayVec<[u8; TciNodeData::STABLE_CDI_INFO_SIZE], MAX_HANDLES> = ArrayVec::new();
-    for context in RootToChildIter::new(leaf_idx, contexts)? {
-        infos
-            .try_push(context.tci.stable_cdi_info())
-            .map_err(|_| DpeErrorCode::from(InternalErrorCode::TciNodeCountExceeded))?;
-    }
-    let mut info_refs: ArrayVec<&[u8], MAX_HANDLES> = ArrayVec::new();
-    for info in &infos {
-        info_refs
-            .try_push(info.as_slice())
-            .map_err(|_| CryptoError::Size)?;
-    }
-    Ok(crypto.derive_stable_cdi(&info_refs)?)
-}
+/// CDI derivation label that separates the stable CDI from the CDI of `dice-derivation`.
+pub(crate) const STABLE_CDI_LABEL: &[u8] = b"DPE_STABLE";
 
 /// Iterate over all of the bits set to 1 in a u32. Each iteration returns the bit index 0 being the
 /// least significant.
@@ -642,7 +634,7 @@ pub mod tests {
                 .get_active_context_pos(&ContextHandle::default(), TEST_LOCALITIES[0])
                 .unwrap();
             let digest = dpe
-                .compute_measurement_hash(&mut env, leaf_context_idx)
+                .compute_cdi_input_hash(&mut env, leaf_context_idx, false)
                 .unwrap();
             let curr_cdi = env
                 .crypto
@@ -704,7 +696,7 @@ pub mod tests {
             .get_active_context_pos(&ContextHandle::default(), TEST_LOCALITIES[0])
             .unwrap();
         let digest = dpe
-            .compute_measurement_hash(&mut env, child_context_idx)
+            .compute_cdi_input_hash(&mut env, child_context_idx, false)
             .unwrap();
         let cdi_with_internal_input_info = env
             .crypto
@@ -768,7 +760,7 @@ pub mod tests {
             .get_active_context_pos(&ContextHandle::default(), TEST_LOCALITIES[0])
             .unwrap();
         let digest = dpe
-            .compute_measurement_hash(&mut env, child_context_idx)
+            .compute_cdi_input_hash(&mut env, child_context_idx, false)
             .unwrap();
         let cdi_with_internal_input_dice = env
             .crypto

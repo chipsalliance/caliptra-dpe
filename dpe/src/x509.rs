@@ -7,7 +7,7 @@
 
 use crate::{
     context::{Context, ContextHandle, RootToChildIter},
-    dpe_instance::{derive_stable_cdi, DpeEnv},
+    dpe_instance::{DpeEnv, STABLE_CDI_LABEL},
     error::{DpeErrorCode, InternalErrorCode},
     tci::{TciMeasurement, TciNodeData},
     DpeInstance, DpeProfile,
@@ -22,7 +22,7 @@ use caliptra_dpe_crypto::ecdsa::curve_384::{self, EcdsaPub384};
 #[cfg(any(feature = "p256", feature = "p384"))]
 use caliptra_dpe_crypto::ecdsa::EcdsaPubKey;
 use caliptra_dpe_crypto::{
-    ecdsa::EcdsaSignature, CryptoError, CryptoSuite, Digest, PubKey, SignData, Signature,
+    ecdsa::EcdsaSignature, CryptoError, CryptoSuite, PubKey, SignData, Signature,
     MAX_EXPORTED_CDI_SIZE,
 };
 #[cfg(not(feature = "disable_x509"))]
@@ -1825,36 +1825,36 @@ fn create_dpe_cert_or_csr(
     let parent_idx = env
         .state()
         .get_active_context_pos(args.handle, args.locality)?;
-    // Measurement digests are not inputs to the stable CDI, which is derived from the context
-    // tree on demand; `None` selects it.
-    let cdi_digest: Option<Digest> = if args.stable_cdi {
-        None
+    // The stable CDI SHALL NOT be exported.
+    if args.stable_cdi && matches!(cert_type, CertificateType::Exported) {
+        return Err(DpeErrorCode::InvalidArgument);
+    }
+    // Measurement digests are not inputs to the stable CDI.
+    let digest = dpe.compute_cdi_input_hash(env, parent_idx, args.stable_cdi)?;
+    let cdi_label = if args.stable_cdi {
+        STABLE_CDI_LABEL
     } else {
-        Some(dpe.compute_measurement_hash(env, parent_idx)?)
+        args.cdi_label
     };
     let (crypto, platform, state) = env.get();
 
     let mut exported_cdi_handle = None;
 
-    let pub_key_res = match (&cert_type, &cdi_digest) {
-        (CertificateType::Exported, Some(digest)) => {
-            let exported_handle = crypto.derive_exported_cdi(digest, args.cdi_label)?;
+    let pub_key_res = match cert_type {
+        CertificateType::Exported => {
+            let exported_handle = crypto.derive_exported_cdi(&digest, cdi_label)?;
             exported_cdi_handle = Some(exported_handle);
             crypto
                 .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
                 .public_key(&mut out_result.pub_key)
         }
-        (CertificateType::Leaf, Some(digest)) => crypto.derive_pub_key(
-            digest,
-            args.cdi_label,
+        CertificateType::Leaf => crypto.derive_pub_key(
+            &digest,
+            cdi_label,
             args.key_label,
             args.context,
             &mut out_result.pub_key,
         ),
-        (CertificateType::Leaf, None) => derive_stable_cdi(crypto, &state.contexts, parent_idx)?
-            .derive_pub_key(args.key_label, args.context, &mut out_result.pub_key),
-        // The stable CDI SHALL NOT be exported.
-        (CertificateType::Exported, None) => return Err(DpeErrorCode::InvalidArgument),
     };
     let pub_key_ok = pub_key_res.is_ok();
     #[cfg(feature = "cfi")]
@@ -1918,28 +1918,14 @@ fn create_dpe_cert_or_csr(
                     .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
                     .sign(&SignData::ResponseBuffer(buf, range), out)
             } else {
-                match &cdi_digest {
-                    Some(digest) => crypto.sign_with_derived(
-                        digest,
-                        args.cdi_label,
-                        args.key_label,
-                        args.context,
-                        &SignData::ResponseBuffer(buf, range),
-                        out,
-                    ),
-                    // The same derivation already succeeded for the public key above.
-                    None => derive_stable_cdi(crypto, &state.contexts, parent_idx)
-                        .map_err(|e| match e {
-                            DpeErrorCode::Crypto(e) => e,
-                            _ => CryptoError::Size,
-                        })?
-                        .sign_with_derived(
-                            args.key_label,
-                            args.context,
-                            &SignData::ResponseBuffer(buf, range),
-                            out,
-                        ),
-                }
+                crypto.sign_with_derived(
+                    &digest,
+                    cdi_label,
+                    args.key_label,
+                    args.context,
+                    &SignData::ResponseBuffer(buf, range),
+                    out,
+                )
             }
         } else {
             crypto.sign_with_alias(&SignData::ResponseBuffer(buf, range), out)
