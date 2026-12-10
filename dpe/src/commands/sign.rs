@@ -158,7 +158,6 @@ impl SignCommand<'_> {
 
 impl CommandExecution for SignCommand<'_> {
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
-    #[inline(never)]
     fn execute_serialized(
         &self,
         dpe: &mut DpeInstance,

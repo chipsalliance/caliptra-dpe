@@ -128,7 +128,6 @@ impl<'a> From<&'a CertifyKeyMldsa87Cmd> for CertifyKeyCommand<'a> {
 
 impl CommandExecution for CertifyKeyCommand<'_> {
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
-    #[inline(never)]
     fn execute_serialized(
         &self,
         dpe: &mut DpeInstance,
