@@ -417,7 +417,12 @@ impl StableCdiInfos {
         &self,
         crypto: &'a mut dyn CryptoSuite,
     ) -> Result<&'a mut dyn CdiManager, CryptoError> {
-        let info_refs: ArrayVec<&[u8], MAX_HANDLES> = self.0.iter().map(|i| i.as_slice()).collect();
+        let mut info_refs: ArrayVec<&[u8], MAX_HANDLES> = ArrayVec::new();
+        for info in &self.0 {
+            info_refs
+                .try_push(info.as_slice())
+                .map_err(|_| CryptoError::Size)?;
+        }
         crypto.derive_stable_cdi(&info_refs)
     }
 }
