@@ -153,7 +153,6 @@ impl<'a> CertifyStableKeyCommand<'a> {
 
 impl CommandExecution for CertifyStableKeyCommand<'_> {
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
-    #[inline(never)]
     fn execute_serialized(
         &self,
         dpe: &mut DpeInstance,
@@ -260,7 +259,6 @@ impl<'a> SignStableKeyCommand<'a> {
 
 impl CommandExecution for SignStableKeyCommand<'_> {
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
-    #[inline(never)]
     fn execute_serialized(
         &self,
         dpe: &mut DpeInstance,
