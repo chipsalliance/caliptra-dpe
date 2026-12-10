@@ -306,7 +306,7 @@ mod tests {
         },
         context::ContextHandle,
         dpe_instance::tests::{DPE_PROFILE, TEST_LOCALITIES},
-        response::{CertifyKeyResp, Response, SignResp},
+        response::{CertifyKeyResp, Response},
         support::{test::SUPPORT, Support},
         tci::TciMeasurement,
         test_env, AlignedBuf, DpeFlags, State,
@@ -725,6 +725,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn test_sign_verifies_with_certified_key() {
+        use crate::response::SignResp;
         use openssl::{bn::BigNum, ecdsa::EcdsaSig, x509::X509};
 
         CfiCounter::reset_for_test();
