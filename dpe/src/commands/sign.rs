@@ -2,7 +2,7 @@
 use super::CommandExecution;
 use crate::{
     context::{ContextHandle, ContextType},
-    dpe_instance::{DpeEnv, DpeInstance, StableCdiInfos},
+    dpe_instance::{derive_stable_cdi, DpeEnv, DpeInstance},
     error::{DpeErrorCode, InternalErrorCode},
     okref, DpeProfile,
 };
@@ -325,8 +325,8 @@ fn sign(
 ) -> Result<Signature, DpeErrorCode> {
     let mut sig = Signature::zeroed(env.crypto().signature_algorithm());
     let cdi = if stable {
-        let infos = StableCdiInfos::new(&env.state().contexts, idx)?;
-        infos.derive(env.crypto())?
+        let (crypto, _, state) = env.get();
+        derive_stable_cdi(crypto, &state.contexts, idx)?
     } else {
         let cdi_digest = dpe.compute_measurement_hash(env, idx)?;
         env.crypto().derive_cdi(&cdi_digest, b"DPE")?

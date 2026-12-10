@@ -396,35 +396,29 @@ impl DpeInstance {
     }
 }
 
-/// Per-node inputs of the stable CDI derivation for the Context TCB ending at a leaf context.
+/// Derives the stable CDI for the Context TCB ending at the context at `leaf_idx`.
 ///
-/// Measurement digests are not inputs; each node contributes only its type and Stable SVN.
-pub(crate) struct StableCdiInfos(ArrayVec<[u8; TciNodeData::STABLE_CDI_INFO_SIZE], MAX_HANDLES>);
-
-impl StableCdiInfos {
-    /// Collects the node encodings from the root context to `leaf_idx`.
-    pub fn new(contexts: &[Context], leaf_idx: usize) -> Result<Self, DpeErrorCode> {
-        let mut infos = ArrayVec::new();
-        for context in RootToChildIter::new(leaf_idx, contexts)? {
-            infos
-                .try_push(context.tci.stable_cdi_info())
-                .map_err(|_| DpeErrorCode::from(InternalErrorCode::TciNodeCountExceeded))?;
-        }
-        Ok(Self(infos))
+/// Measurement digests are not inputs; each node from the root context to the leaf contributes
+/// only its type and Stable SVN.
+#[inline(never)]
+pub(crate) fn derive_stable_cdi<'a>(
+    crypto: &'a mut dyn CryptoSuite,
+    contexts: &[Context],
+    leaf_idx: usize,
+) -> Result<&'a mut dyn CdiManager, DpeErrorCode> {
+    let mut infos: ArrayVec<[u8; TciNodeData::STABLE_CDI_INFO_SIZE], MAX_HANDLES> = ArrayVec::new();
+    for context in RootToChildIter::new(leaf_idx, contexts)? {
+        infos
+            .try_push(context.tci.stable_cdi_info())
+            .map_err(|_| DpeErrorCode::from(InternalErrorCode::TciNodeCountExceeded))?;
     }
-
-    pub fn derive<'a>(
-        &self,
-        crypto: &'a mut dyn CryptoSuite,
-    ) -> Result<&'a mut dyn CdiManager, CryptoError> {
-        let mut info_refs: ArrayVec<&[u8], MAX_HANDLES> = ArrayVec::new();
-        for info in &self.0 {
-            info_refs
-                .try_push(info.as_slice())
-                .map_err(|_| CryptoError::Size)?;
-        }
-        crypto.derive_stable_cdi(&info_refs)
+    let mut info_refs: ArrayVec<&[u8], MAX_HANDLES> = ArrayVec::new();
+    for info in &infos {
+        info_refs
+            .try_push(info.as_slice())
+            .map_err(|_| CryptoError::Size)?;
     }
+    Ok(crypto.derive_stable_cdi(&info_refs)?)
 }
 
 /// Iterate over all of the bits set to 1 in a u32. Each iteration returns the bit index 0 being the
