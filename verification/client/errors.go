@@ -30,6 +30,11 @@ const (
 	// Vendor-defined (continuation of 0x80 range)
 	StatusMaxTCIs Status = 0x91
 
+	// Stable identity extension. The OCP spec numbers these 0x86 and 0x87, which this
+	// implementation already uses for other codes.
+	StatusInvalidSvnOverride Status = 0x8A
+	StatusUnauthorized       Status = 0x8B
+
 	// Compound error bases
 	StatusPlatformError   Status = 0x01000000
 	StatusCryptoError     Status = 0x02000000
@@ -67,6 +72,10 @@ func (s Status) Error() string {
 		return "Parent ContextHandle does not exist in the caller's locality"
 	case StatusMaxTCIs:
 		return "maximum number of TCIs have been created"
+	case StatusInvalidSvnOverride:
+		return "Stable SVN is greater than Current SVN"
+	case StatusUnauthorized:
+		return "caller tried to advance Current SVN without the parent"
 	case StatusPlatformError:
 		return "error internal to platform"
 	case StatusCryptoError:

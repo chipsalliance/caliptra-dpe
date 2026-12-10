@@ -449,6 +449,16 @@ impl Crypto for RustCryptoImpl {
         Ok(&mut self.cdi)
     }
 
+    fn derive_stable_cdi(
+        &mut self,
+        node_infos: &[&[u8]],
+    ) -> Result<&mut dyn crate::CdiManager, CryptoError> {
+        let cdi_key = hkdf_derive_stable_cdi(self.signature_alg, node_infos)?;
+        self.cdi.cdi.clear();
+        self.cdi.cdi.extend_from_slice(cdi_key.as_slice());
+        Ok(&mut self.cdi)
+    }
+
     #[cfg_attr(feature = "cfi", cfi_impl_fn)]
     fn derive_exported_cdi(
         &mut self,

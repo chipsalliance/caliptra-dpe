@@ -20,10 +20,13 @@ const (
 	RespMagic uint32 = 0x44504552
 
 	CurrentProfileMajorVersion uint16 = 0
-	CurrentProfileMinorVersion uint16 = 14
+	CurrentProfileMinorVersion uint16 = 15
 
 	// Max size for raw sign data (matches DPE fixed-size command layout).
 	SignRawMaxSize = 1024
+
+	// MaxSvnOverrides is the number of SVN override entries in CertifyStableKey and SignStableKey.
+	MaxSvnOverrides = 8
 )
 
 // CommandCode is a DPE command code
@@ -42,6 +45,7 @@ type Support struct {
 	InternalDice        bool
 	RetainParentContext bool
 	CdiExport           bool
+	StableIdentity      bool
 	// Not a compile time feature but a runtime feature to determine if all DICE extensions
 	// should be marked as critical.
 	// It's passed to the caliptra simulator using this flag, but there is no real "Support" feature this maps to.
@@ -60,6 +64,8 @@ type profileCommandCodes struct {
 	DestroyContext           CommandCode
 	GetCertificateChain      CommandCode
 	UpdateContextMeasurement CommandCode
+	CertifyStableKey         CommandCode
+	SignStableKey            CommandCode
 }
 
 // profileInfo holds constants defined in a specific version of the DPE iRoT
@@ -83,6 +89,8 @@ func getProfileInfoV08() profileInfo {
 			DestroyContext:           0xF,
 			GetCertificateChain:      0x80,
 			UpdateContextMeasurement: 0x80000000,
+			CertifyStableKey:         0x80000001,
+			SignStableKey:            0x80000002,
 		},
 		MajorVersion: 0,
 		MinorVersion: 8,
@@ -102,6 +110,8 @@ func getProfileInfoV09() profileInfo {
 			DestroyContext:           0xf,
 			GetCertificateChain:      0x10,
 			UpdateContextMeasurement: 0x80000000,
+			CertifyStableKey:         0x80000001,
+			SignStableKey:            0x80000002,
 		},
 		MajorVersion: 0,
 		MinorVersion: 9,
@@ -189,6 +199,34 @@ type CertifyKeyResp[CurveParameter Curve, Digest DigestAlgorithm] struct {
 	DerivedPublicKeyX CurveParameter
 	DerivedPublicKeyY CurveParameter
 	Certificate       []byte
+}
+
+// SvnOverride selects the Stable SVN of the TCB node with type TciType.
+type SvnOverride struct {
+	TciType   uint32
+	StableSvn uint32
+}
+
+// CertifyStableKeyReq is the input request to the vendor command CertifyStableKey (0x80000001).
+type CertifyStableKeyReq[Digest DigestAlgorithm] struct {
+	CertifyKeyReq[Digest]
+	SvnOverrideCount uint32
+	SvnOverrides     [MaxSvnOverrides]SvnOverride
+}
+
+// SignStableKeyReq is the input request to the vendor command SignStableKey (0x80000002).
+type SignStableKeyReq[Digest DigestAlgorithm, SignData DigestAlgorithm] struct {
+	SignReq[Digest, SignData]
+	SvnOverrideCount uint32
+	SvnOverrides     [MaxSvnOverrides]SvnOverride
+}
+
+// newSvnOverrides returns the count and the fixed-size entry array for the wire format. The count
+// is not limited to MaxSvnOverrides so that callers can test how DPE rejects an invalid count.
+func newSvnOverrides(overrides []SvnOverride) (uint32, [MaxSvnOverrides]SvnOverride) {
+	var entries [MaxSvnOverrides]SvnOverride
+	copy(entries[:], overrides)
+	return uint32(len(overrides)), entries
 }
 
 // GetCertificateChainReq is the input request to GetCertificateChain
@@ -525,6 +563,16 @@ func (c *DPEABI[_, _, _, _, _]) DestroyContextABI(cmd *DestroyCtxCmd) error {
 
 // CertifyKeyABI calls the DPE CertifyKey command.
 func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyKeyABI(cmd *CertifyKeyReq[Digest]) (*CertifyKeyResp[CurveParameter, Digest], error) {
+	return c.certifyKeyABI(c.constants.Codes.CertifyKey, cmd)
+}
+
+// CertifyStableKeyABI calls the DPE CertifyStableKey vendor command.
+func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyStableKeyABI(cmd *CertifyStableKeyReq[Digest]) (*CertifyKeyResp[CurveParameter, Digest], error) {
+	return c.certifyKeyABI(c.constants.Codes.CertifyStableKey, cmd)
+}
+
+// certifyKeyABI sends a CertifyKey-shaped command; CertifyStableKey has the same response.
+func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) certifyKeyABI(code CommandCode, cmd any) (*CertifyKeyResp[CurveParameter, Digest], error) {
 	// Define an anonymous struct for the response, because we have to accept the variable-sized certificate.
 	// ML-DSA has a different ABI.
 	if c.Profile == ProfileMldsa87 {
@@ -534,7 +582,7 @@ func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyKeyABI(cmd *CertifyK
 			CertificateSize  uint32
 		}{}
 
-		_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, cmd, &respStruct)
+		_, r, err := execCommand(c.transport, code, c.Profile, cmd, &respStruct)
 		if err != nil {
 			return nil, err
 		}
@@ -564,7 +612,7 @@ func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyKeyABI(cmd *CertifyK
 		CertificateSize   uint32
 	}{}
 
-	_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, cmd, &respStruct)
+	_, r, err := execCommand(c.transport, code, c.Profile, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -684,9 +732,19 @@ func (c *DPEABI[_, Digest, _, _, _]) RotateContextABI(cmd *RotateContextHandleCm
 
 // SignABI calls the DPE Sign command.
 func (c *DPEABI[_, Digest, _, SignData, Signature]) SignABI(cmd *SignReq[Digest, SignData]) (*SignResp[Signature], error) {
+	return c.signABI(c.constants.Codes.Sign, cmd)
+}
+
+// SignStableKeyABI calls the DPE SignStableKey vendor command.
+func (c *DPEABI[_, Digest, _, SignData, Signature]) SignStableKeyABI(cmd *SignStableKeyReq[Digest, SignData]) (*SignResp[Signature], error) {
+	return c.signABI(c.constants.Codes.SignStableKey, cmd)
+}
+
+// signABI sends a Sign-shaped command; SignStableKey has the same response.
+func (c *DPEABI[_, Digest, _, SignData, Signature]) signABI(code CommandCode, cmd any) (*SignResp[Signature], error) {
 	var respStruct SignResp[Signature]
 
-	_, _, err := execCommand(c.transport, c.constants.Codes.Sign, c.Profile, cmd, &respStruct)
+	_, _, err := execCommand(c.transport, code, c.Profile, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +791,11 @@ func (c *DPEABI[_, Digest, _, _, _]) CertifyKey(handle *ContextHandle, label []b
 		return nil, err
 	}
 
-	key := &CertifiedKey{
+	return certifiedKeyFromResp(resp), nil
+}
+
+func certifiedKeyFromResp[C Curve, D DigestAlgorithm](resp *CertifyKeyResp[C, D]) *CertifiedKey {
+	return &CertifiedKey{
 		Handle: resp.NewContextHandle,
 		Pub: DPEPubKey{
 			X: resp.DerivedPublicKeyX.Bytes(),
@@ -741,8 +803,37 @@ func (c *DPEABI[_, Digest, _, _, _]) CertifyKey(handle *ContextHandle, label []b
 		},
 		Certificate: resp.Certificate,
 	}
+}
 
-	return key, nil
+// CertifyStableKey calls the DPE CertifyStableKey vendor command. The number of entries in
+// svnOverrides is sent as SVN_OVERRIDE_COUNT even when it exceeds MaxSvnOverrides.
+func (c *DPEABI[_, Digest, _, _, _]) CertifyStableKey(handle *ContextHandle, label []byte, format CertifyKeyFormat, svnOverrides []SvnOverride) (*CertifiedKey, error) {
+	if len(label) != DigestLen[Digest]() {
+		return nil, fmt.Errorf("invalid label length")
+	}
+
+	l, err := NewDigest[Digest](label)
+	if err != nil {
+		return nil, err
+	}
+
+	count, entries := newSvnOverrides(svnOverrides)
+	cmd := CertifyStableKeyReq[Digest]{
+		CertifyKeyReq: CertifyKeyReq[Digest]{
+			ContextHandle: *handle,
+			Label:         l,
+			Format:        format,
+		},
+		SvnOverrideCount: count,
+		SvnOverrides:     entries,
+	}
+
+	resp, err := c.CertifyStableKeyABI(&cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	return certifiedKeyFromResp(resp), nil
 }
 
 // DestroyContext calls DPE DestroyContext command
@@ -836,6 +927,50 @@ func (c *DPEABI[_, Digest, _, SignData, Signature]) Sign(handle *ContextHandle, 
 		return nil, signErr
 	}
 
+	return c.signedHashFromResp(resp)
+}
+
+// SignStableKey calls the DPE SignStableKey vendor command. The number of entries in
+// svnOverrides is sent as SVN_OVERRIDE_COUNT even when it exceeds MaxSvnOverrides.
+func (c *DPEABI[_, Digest, _, SignData, Signature]) SignStableKey(handle *ContextHandle, label []byte, flags SignFlags, toBeSigned []byte, svnOverrides []SvnOverride) (*DPESignedHash, error) {
+	if len(label) != DigestLen[Digest]() {
+		return nil, fmt.Errorf("invalid label length")
+	}
+
+	l, err := NewDigest[Digest](label)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(toBeSigned) != DigestLen[SignData]() {
+		return nil, fmt.Errorf("invalid toBeSigned length")
+	}
+
+	tbs, err := NewDigest[SignData](toBeSigned)
+	if err != nil {
+		return nil, err
+	}
+
+	count, entries := newSvnOverrides(svnOverrides)
+	cmd := SignStableKeyReq[Digest, SignData]{
+		SignReq: SignReq[Digest, SignData]{
+			ContextHandle: *handle,
+			Label:         l,
+			Flags:         flags,
+			ToBeSigned:    tbs,
+		},
+		SvnOverrideCount: count,
+		SvnOverrides:     entries,
+	}
+	resp, err := c.SignStableKeyABI(&cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.signedHashFromResp(resp)
+}
+
+func (c *DPEABI[_, Digest, _, _, Signature]) signedHashFromResp(resp *SignResp[Signature]) (*DPESignedHash, error) {
 	// Handle Signature extraction based on type
 	var signedResp *DPESignedHash
 	if c.Profile == ProfileMldsa87 {
@@ -991,6 +1126,9 @@ func (s *Support) ToFlags() uint32 {
 	}
 	if s.CdiExport {
 		flags |= (1 << 18)
+	}
+	if s.StableIdentity {
+		flags |= (1 << 17)
 	}
 	return flags
 }

@@ -13,13 +13,25 @@ pub use self::get_certificate_chain::GetCertificateChainCmd;
 pub use self::get_profile::GetProfileCmd;
 pub use self::initialize_context::InitCtxCmd;
 pub use self::sign::{SignCommand, SignFlags, SignP256Cmd, SignP384Cmd};
+pub use self::stable_key::{
+    CertifyStableKeyCommand, CertifyStableKeyP256Cmd, CertifyStableKeyP384Cmd,
+    SignStableKeyCommand, SignStableKeyP256Cmd, SignStableKeyP384Cmd, SvnOverride, SvnOverrides,
+    MAX_SVN_OVERRIDES,
+};
 pub use self::update_context_measurement::UpdateContextMeasurementCmd;
 #[cfg(feature = "cfi")]
 use caliptra_cfi_derive::{cfi_impl_fn, Launder};
 use caliptra_dpe_response_buffer::{ResponseBuffer, SliceResponseBuffer};
 
 #[cfg(feature = "ml-dsa")]
-pub use {self::certify_key::CertifyKeyMldsa87Cmd, sign::SignMldsa87Cmd, sign::SignMldsa87RawCmd};
+pub use {
+    self::certify_key::CertifyKeyMldsa87Cmd,
+    self::stable_key::{
+        CertifyStableKeyMldsa87Cmd, SignStableKeyMldsa87Cmd, SignStableKeyMldsa87RawCmd,
+    },
+    sign::SignMldsa87Cmd,
+    sign::SignMldsa87RawCmd,
+};
 
 #[cfg(not(feature = "disable_rotate_context"))]
 pub use self::rotate_context::{RotateCtxCmd, RotateCtxFlags};
@@ -52,6 +64,7 @@ mod initialize_context;
 #[cfg(not(feature = "disable_rotate_context"))]
 mod rotate_context;
 mod sign;
+mod stable_key;
 mod update_context_measurement;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -69,6 +82,10 @@ pub enum Command<'a> {
     GetCertificateChain(&'a GetCertificateChainCmd),
     /// Vendor command 0x80000000: update a child context's TCI authorized by the parent.
     UpdateContextMeasurement(&'a UpdateContextMeasurementCmd),
+    /// Vendor command 0x80000001: CertifyKey with a CDI derived by `stable-cdi-derivation`.
+    CertifyStableKey(CertifyStableKeyCommand<'a>),
+    /// Vendor command 0x80000002: Sign with a CDI derived by `stable-cdi-derivation`.
+    SignStableKey(SignStableKeyCommand<'a>),
 }
 
 impl Command<'_> {
@@ -83,6 +100,8 @@ impl Command<'_> {
     pub const GET_CERTIFICATE_CHAIN: u32 = 0x10;
     /// Vendor command: UpdateContextMeasurement (first vendor slot per the iROT profile spec).
     pub const UPDATE_CONTEXT_MEASUREMENT: u32 = 0x80000000;
+    pub const CERTIFY_STABLE_KEY: u32 = 0x80000001;
+    pub const SIGN_STABLE_KEY: u32 = 0x80000002;
 
     /// Returns the command with its parameters given a slice of bytes.
     ///
@@ -110,6 +129,12 @@ impl Command<'_> {
             Command::UPDATE_CONTEXT_MEASUREMENT => {
                 Self::parse_command(Command::UpdateContextMeasurement, bytes)
             }
+            Command::CERTIFY_STABLE_KEY => Ok(Command::CertifyStableKey(
+                CertifyStableKeyCommand::deserialize(profile, bytes)?,
+            )),
+            Command::SIGN_STABLE_KEY => Ok(Command::SignStableKey(
+                SignStableKeyCommand::deserialize(profile, bytes)?,
+            )),
             _ => Err(DpeErrorCode::InvalidCommand),
         }
     }
@@ -135,6 +160,8 @@ impl Command<'_> {
             Command::RotateCtx(cmd) => cmd.as_bytes(),
             Command::Sign(cmd) => cmd.as_bytes(),
             Command::UpdateContextMeasurement(cmd) => cmd.as_bytes(),
+            Command::CertifyStableKey(cmd) => cmd.as_bytes(),
+            Command::SignStableKey(cmd) => cmd.as_bytes(),
         }
     }
 
@@ -150,6 +177,8 @@ impl Command<'_> {
             Command::DestroyCtx(_) => Command::DESTROY_CONTEXT,
             Command::GetCertificateChain(_) => Command::GET_CERTIFICATE_CHAIN,
             Command::UpdateContextMeasurement(_) => Command::UPDATE_CONTEXT_MEASUREMENT,
+            Command::CertifyStableKey(_) => Command::CERTIFY_STABLE_KEY,
+            Command::SignStableKey(_) => Command::SIGN_STABLE_KEY,
         }
     }
 }
@@ -270,6 +299,18 @@ impl<'a> From<&'a UpdateContextMeasurementCmd> for Command<'a> {
     }
 }
 
+impl<'a> From<&'a CertifyStableKeyCommand<'a>> for Command<'a> {
+    fn from(cmd: &'a CertifyStableKeyCommand<'a>) -> Command<'a> {
+        Command::CertifyStableKey(*cmd)
+    }
+}
+
+impl<'a> From<&'a SignStableKeyCommand<'a>> for Command<'a> {
+    fn from(cmd: &'a SignStableKeyCommand<'a>) -> Command<'a> {
+        Command::SignStableKey(*cmd)
+    }
+}
+
 impl<'a> From<&'a CertifyKeyCommand<'a>> for Command<'a> {
     fn from(cmd: &'a CertifyKeyCommand<'a>) -> Command<'a> {
         match cmd {
@@ -326,6 +367,8 @@ impl CommandExecution for Command<'_> {
             Command::UpdateContextMeasurement(cmd) => {
                 cmd.execute_serialized(dpe, env, locality, out)
             }
+            Command::CertifyStableKey(cmd) => cmd.execute_serialized(dpe, env, locality, out),
+            Command::SignStableKey(cmd) => cmd.execute_serialized(dpe, env, locality, out),
         }
     }
 }
@@ -366,32 +409,40 @@ pub trait CommandExecution {
             ),
             Command::DeriveContext(_) => exec!(DeriveContextResp, Response::DeriveContext),
             #[cfg(feature = "p384")]
-            Command::CertifyKey(CertifyKeyCommand::P384(_)) => {
+            Command::CertifyKey(CertifyKeyCommand::P384(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::P384(_)) => {
                 exec!(CertifyKeyP384Resp, |r| Response::CertifyKey(
                     CertifyKeyResp::P384(r)
                 ))
             }
             #[cfg(feature = "p256")]
-            Command::CertifyKey(CertifyKeyCommand::P256(_)) => {
+            Command::CertifyKey(CertifyKeyCommand::P256(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::P256(_)) => {
                 exec!(CertifyKeyP256Resp, |r| Response::CertifyKey(
                     CertifyKeyResp::P256(r)
                 ))
             }
             #[cfg(feature = "ml-dsa")]
-            Command::CertifyKey(CertifyKeyCommand::Mldsa87(_)) => exec!(
+            Command::CertifyKey(CertifyKeyCommand::Mldsa87(_))
+            | Command::CertifyStableKey(CertifyStableKeyCommand::Mldsa87(_)) => exec!(
                 CertifyKeyMldsa87Resp,
                 |r| Response::CertifyKey(CertifyKeyResp::Mldsa87(r))
             ),
             #[cfg(feature = "p384")]
-            Command::Sign(SignCommand::P384(_)) => {
+            Command::Sign(SignCommand::P384(_))
+            | Command::SignStableKey(SignStableKeyCommand::P384(_)) => {
                 exec!(SignP384Resp, |r| Response::Sign(SignResp::P384(r)))
             }
             #[cfg(feature = "p256")]
-            Command::Sign(SignCommand::P256(_)) => {
+            Command::Sign(SignCommand::P256(_))
+            | Command::SignStableKey(SignStableKeyCommand::P256(_)) => {
                 exec!(SignP256Resp, |r| Response::Sign(SignResp::P256(r)))
             }
             #[cfg(feature = "ml-dsa")]
-            Command::Sign(SignCommand::Mldsa87(_)) | Command::Sign(SignCommand::Mldsa87Raw(_)) => {
+            Command::Sign(SignCommand::Mldsa87(_))
+            | Command::Sign(SignCommand::Mldsa87Raw(_))
+            | Command::SignStableKey(SignStableKeyCommand::Mldsa87(_))
+            | Command::SignStableKey(SignStableKeyCommand::Mldsa87Raw(_)) => {
                 exec!(SignMlDsaResp, |r| Response::Sign(SignResp::Mldsa87(r)))
             }
             Command::DestroyCtx(_) => exec!(ResponseHdr, Response::DestroyCtx),
