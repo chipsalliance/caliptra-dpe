@@ -192,6 +192,31 @@ var UpdateContextMeasurementTestCase = TestCase{
 	"UpdateContextMeasurement", TestUpdateContextMeasurement, []string{"AutoInit", "RetainParentContext", "X509", "RotateContext", "Recursive"},
 }
 
+// CertifyStableKeyTestCase tests the CertifyStableKey vendor command
+var CertifyStableKeyTestCase = TestCase{
+	"CertifyStableKey", TestCertifyStableKey, []string{"AutoInit", "X509", "StableIdentity"},
+}
+
+// SignStableKeyTestCase tests the SignStableKey vendor command
+var SignStableKeyTestCase = TestCase{
+	"SignStableKey", TestSignStableKey, []string{"AutoInit", "X509", "StableIdentity"},
+}
+
+// StableKeyArgumentsTestCase tests the argument checks of the stable key vendor commands
+var StableKeyArgumentsTestCase = TestCase{
+	"StableKeyArguments", TestStableKeyArguments, []string{"AutoInit", "X509", "StableIdentity"},
+}
+
+// StableKeyUnsupportedTestCase tests the stable key vendor commands on a target that does not support them
+var StableKeyUnsupportedTestCase = TestCase{
+	"StableKeyUnsupported", TestStableKeyUnsupported, []string{"AutoInit", "X509"},
+}
+
+// StableKeyIndependentOfMeasurementsTestCase tests that the stable key does not depend on measurements
+var StableKeyIndependentOfMeasurementsTestCase = TestCase{
+	"StableKeyIndependentOfMeasurements", TestStableKeyIndependentOfMeasurements, []string{"AutoInit", "RetainParentContext", "X509", "RotateContext", "Recursive", "StableIdentity"},
+}
+
 // AllTestCases contains all DPE test cases
 var AllTestCases = []TestCase{
 	CertifyKeyTestCase,
@@ -226,6 +251,7 @@ var IrreversibleTestCases = []TestCase{
 	DeriveContextAllowRecursiveTestCase,
 	DeriveContextInputTypeUniquenessTestCase,
 	UpdateContextMeasurementTestCase,
+	StableKeyIndependentOfMeasurementsTestCase,
 }
 
 // RunTargetTestCases runs all test cases for target

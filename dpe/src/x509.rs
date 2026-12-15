@@ -7,7 +7,7 @@
 
 use crate::{
     context::{Context, ContextHandle, RootToChildIter},
-    dpe_instance::DpeEnv,
+    dpe_instance::{CdiVariant, DpeEnv},
     error::{DpeErrorCode, InternalErrorCode},
     tci::{TciMeasurement, TciNodeData},
     DpeInstance, DpeProfile,
@@ -132,6 +132,8 @@ pub struct MeasurementData<'a> {
     pub label: &'a [u8],
     pub is_ca: bool,
     pub supports_recursive: bool,
+    /// Add the `id-dpe-keyderivation-svn-only` extension
+    pub svn_only: bool,
     pub subject_key_identifier: [u8; MAX_KEY_IDENTIFIER_SIZE],
     pub authority_key_identifier: [u8; MAX_KEY_IDENTIFIER_SIZE],
     pub subject_alt_name: Option<SubjectAltName>,
@@ -379,6 +381,10 @@ impl CertWriter<'_> {
 
     // tcg-dice-Ueid 2.23.133.5.4.4
     const UEID_OID: &'static [u8] = &[0x67, 0x81, 0x05, 0x05, 0x04, 0x04];
+
+    // id-dpe-keyderivation-svn-only. PLACEHOLDER 1.3.6.1.4.1.42623.1.4 until OCP assigns the OID.
+    const KEYDERIVATION_SVN_ONLY_OID: &'static [u8] =
+        &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0xCC, 0x7F, 0x01, 0x04];
 
     // tcg-dice-kp-eca 2.23.133.5.4.100.12
     const ECA_OID: &'static [u8] = &[0x67, 0x81, 0x05, 0x05, 0x04, 0x64, 0x0C];
@@ -1009,6 +1015,9 @@ impl CertWriter<'_> {
             w.encode_subject_key_identifier_extension(measurements, is_x509);
             w.encode_authority_key_identifier_extension(measurements, is_x509);
             w.encode_subject_alt_name_extension(measurements);
+            if measurements.svn_only {
+                w.encode_extension(Self::KEYDERIVATION_SVN_ONLY_OID, false, |_| {});
+            }
             Ok(())
         })
     }
@@ -1563,6 +1572,8 @@ pub(crate) struct CreateDpeCertArgs<'a> {
     pub ueid: &'a [u8],
     /// DICE extensions are marked as critical
     pub dice_extensions_are_critical: bool,
+    /// Which CDI the key is derived from
+    pub cdi_variant: CdiVariant,
 }
 
 /// Results for DPE cert or CSR creation.
@@ -1814,14 +1825,20 @@ fn create_dpe_cert_or_csr(
     let parent_idx = env
         .state()
         .get_active_context_pos(args.handle, args.locality)?;
-    let digest = dpe.compute_measurement_hash(env, parent_idx)?;
+    // The stable CDI SHALL NOT be exported.
+    if args.cdi_variant != CdiVariant::Standard && matches!(cert_type, CertificateType::Exported) {
+        return Err(DpeErrorCode::InvalidArgument);
+    }
+    // Measurement digests are not inputs to the stable CDI.
+    let digest = dpe.compute_cdi_input_hash(env, parent_idx, args.cdi_variant)?;
+    let cdi_label = args.cdi_variant.cdi_label(args.cdi_label);
     let (crypto, platform, state) = env.get();
 
     let mut exported_cdi_handle = None;
 
     let pub_key_res = match cert_type {
         CertificateType::Exported => {
-            let exported_handle = crypto.derive_exported_cdi(&digest, args.cdi_label)?;
+            let exported_handle = crypto.derive_exported_cdi(&digest, cdi_label)?;
             exported_cdi_handle = Some(exported_handle);
             crypto
                 .derive_key_pair_exported(&exported_handle, args.key_label, args.context)?
@@ -1829,7 +1846,7 @@ fn create_dpe_cert_or_csr(
         }
         CertificateType::Leaf => crypto.derive_pub_key(
             &digest,
-            args.cdi_label,
+            cdi_label,
             args.key_label,
             args.context,
             &mut out_result.pub_key,
@@ -1877,6 +1894,7 @@ fn create_dpe_cert_or_csr(
         label: args.ueid,
         is_ca,
         supports_recursive,
+        svn_only: args.cdi_variant != CdiVariant::Standard,
         subject_key_identifier,
         authority_key_identifier,
         subject_alt_name,
@@ -1898,7 +1916,7 @@ fn create_dpe_cert_or_csr(
             } else {
                 crypto.sign_with_derived(
                     &digest,
-                    args.cdi_label,
+                    cdi_label,
                     args.key_label,
                     args.context,
                     &SignData::ResponseBuffer(buf, range),
@@ -2186,6 +2204,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -2475,6 +2494,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(subject_alt_name),
@@ -2601,6 +2621,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, &contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier,
             authority_key_identifier: subject_key_identifier,
             subject_alt_name: Some(subject_alt_name),
@@ -2864,6 +2885,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts).unwrap(),
             is_ca,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: [0xBB; MAX_KEY_IDENTIFIER_SIZE],
             authority_key_identifier: [0xCC; MAX_KEY_IDENTIFIER_SIZE],
             subject_alt_name: None,
@@ -3025,6 +3047,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(1, &contexts).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: [0xBB; MAX_KEY_IDENTIFIER_SIZE],
             authority_key_identifier: [0xCC; MAX_KEY_IDENTIFIER_SIZE],
             subject_alt_name: None,
@@ -3334,6 +3357,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: false,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: None,
@@ -3451,6 +3475,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3564,6 +3589,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3678,6 +3704,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3774,6 +3801,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3874,6 +3902,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {
@@ -3987,6 +4016,7 @@ pub(crate) mod tests {
             tci_nodes: TciNodes::new(0, contexts.as_slice()).unwrap(),
             is_ca: false,
             supports_recursive: true,
+            svn_only: false,
             subject_key_identifier: ski,
             authority_key_identifier: ski,
             subject_alt_name: Some(SubjectAltName::OtherName(OtherName {

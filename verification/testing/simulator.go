@@ -195,6 +195,21 @@ func GetSimulatorTargets() []TestTarget {
 			getTestTarget([]string{"AutoInit", "RetainParentContext", "X509", "RotateContext", "Recursive"}),
 			[]TestCase{UpdateContextMeasurementTestCase},
 		},
+		{
+			"StableIdentity",
+			getTestTarget([]string{"AutoInit", "X509", "StableIdentity"}),
+			[]TestCase{CertifyStableKeyTestCase, SignStableKeyTestCase, StableKeyArgumentsTestCase},
+		},
+		{
+			"StableIdentity_Unsupported",
+			getTestTarget([]string{"AutoInit", "X509"}),
+			[]TestCase{StableKeyUnsupportedTestCase},
+		},
+		{
+			"StableIdentity_IndependentOfMeasurements",
+			getTestTarget([]string{"AutoInit", "RetainParentContext", "X509", "RotateContext", "Recursive", "StableIdentity"}),
+			[]TestCase{StableKeyIndependentOfMeasurementsTestCase},
+		},
 	}
 }
 

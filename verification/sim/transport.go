@@ -87,6 +87,9 @@ func (s *DpeSimulator) PowerOn() error {
 	if s.supports.CdiExport {
 		args = append(args, "--supports-cdi-export")
 	}
+	if s.supports.StableIdentity {
+		args = append(args, "--supports-stable-identity")
+	}
 	if s.supports.DpeInstanceMarkDiceExtensionsCritical {
 		args = append(args, "--mark-dice-extensions-critical")
 	}

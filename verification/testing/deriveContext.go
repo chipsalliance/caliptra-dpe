@@ -842,7 +842,8 @@ func TestUpdateContextMeasurement(d client.TestDPEInstance, c client.DPEClient, 
 	cumulativeBefore := tcbInfoBefore.IntegrityRegisters[0].RegisterDigests[0].Digest
 
 	// UpdateContextMeasurement must succeed even though AllowRecursive was not set.
-	ucmResp, err := c.UpdateContextMeasurement(currentParentHandle, updateValue, tciType)
+	const updatedSvn uint32 = 5
+	ucmResp, err := c.UpdateContextMeasurement(currentParentHandle, updateValue, tciType, updatedSvn)
 	if err != nil {
 		t.Fatalf("[FATAL]: UpdateContextMeasurement failed: %v", err)
 	}
@@ -855,11 +856,20 @@ func TestUpdateContextMeasurement(d client.TestDPEInstance, c client.DPEClient, 
 	expectedCumulative := computeExpectedCumulative(cumulativeBefore, updateValue)
 	verifyMeasurements(d, c, t, &childHandle, updateValue, expectedCumulative)
 
+	// The SVN supplied by the parent must be reported in TcbInfo.
+	childHandle, tcbInfoAfter, err := getTcbInfoForHandle(d, c, childHandle)
+	if err != nil {
+		t.Fatalf("[FATAL]: Could not get TcbInfo after update: %v", err)
+	}
+	if tcbInfoAfter.SVN != int(updatedSvn) {
+		t.Errorf("[ERROR]: TcbInfo SVN after update is %d, want %d", tcbInfoAfter.SVN, updatedSvn)
+	}
+
 	// --- Error cases ---
 
 	// Null parent handle must be rejected.
 	nullHandle := client.DefaultContextHandle
-	_, err = c.UpdateContextMeasurement(&nullHandle, updateValue, tciType)
+	_, err = c.UpdateContextMeasurement(&nullHandle, updateValue, tciType, 0)
 	if err == nil {
 		t.Errorf("[ERROR]: UpdateContextMeasurement with null parent handle should return %q, but returned no error", client.StatusInvalidArgument)
 	} else if !errors.Is(err, client.StatusInvalidArgument) {
@@ -867,7 +877,7 @@ func TestUpdateContextMeasurement(d client.TestDPEInstance, c client.DPEClient, 
 	}
 
 	// Non-existent tciType must be rejected.
-	_, err = c.UpdateContextMeasurement(currentParentHandle, updateValue, 0xDEADBEEF)
+	_, err = c.UpdateContextMeasurement(currentParentHandle, updateValue, 0xDEADBEEF, 0)
 	if err == nil {
 		t.Errorf("[ERROR]: UpdateContextMeasurement with non-existent INPUT_TYPE should return %q, but returned no error", client.StatusInvalidArgument)
 	} else if !errors.Is(err, client.StatusInvalidArgument) {

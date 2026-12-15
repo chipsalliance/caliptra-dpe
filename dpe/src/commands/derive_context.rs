@@ -3,7 +3,7 @@ use super::CommandExecution;
 use crate::{
     commands::destroy_context,
     context::{ActiveContextArgs, Context, ContextHandle, ContextState, ContextType},
-    dpe_instance::{DpeEnv, DpeInstance},
+    dpe_instance::{CdiVariant, DpeEnv, DpeInstance},
     error::{DpeErrorCode, InternalErrorCode},
     mutresp,
     response::{DeriveContextExportedCdiRespHdr, DeriveContextResp},
@@ -392,6 +392,7 @@ impl CommandExecution for DeriveContextCmd {
                         context: profile_descriptor,
                         ueid,
                         dice_extensions_are_critical: env.state().flags.contains(DpeFlags::MARK_DICE_EXTENSIONS_CRITICAL),
+                        cdi_variant: CdiVariant::Standard,
                     };
                     let mut result = CreateDpeCertResult::zeroed(dpe.profile);
                     create_exported_dpe_cert(&args, dpe, env, &mut cert_view, &mut result)?;

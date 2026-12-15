@@ -19,6 +19,7 @@ bitflags! {
         const INTERNAL_DICE = 1u32 << 21;
         const RETAIN_PARENT_CONTEXT = 1u32 << 19;
         const CDI_EXPORT = 1u32 << 18;
+        const STABLE_IDENTITY = 1u32 << 17;
     }
 }
 
@@ -52,6 +53,9 @@ impl Support {
     }
     pub fn cdi_export(&self) -> bool {
         self.contains(Support::CDI_EXPORT)
+    }
+    pub fn stable_identity(&self) -> bool {
+        self.contains(Support::STABLE_IDENTITY)
     }
 
     /// Disables supported features based on compilation features
@@ -97,6 +101,10 @@ impl Support {
         #[cfg(feature = "disable_export_cdi")]
         {
             support.insert(Support::CDI_EXPORT);
+        }
+        #[cfg(feature = "disable_stable_identity")]
+        {
+            support.insert(Support::STABLE_IDENTITY);
         }
         self.difference(support)
     }
@@ -146,6 +154,8 @@ pub mod test {
         assert_eq!(flags, 1 << 19);
         let flags = Support::CDI_EXPORT.bits();
         assert_eq!(flags, 1 << 18);
+        let flags = Support::STABLE_IDENTITY.bits();
+        assert_eq!(flags, 1 << 17);
         // Supports a couple combos.
         let flags = (Support::SIMULATION
             | Support::AUTO_INIT
@@ -173,6 +183,7 @@ pub mod test {
                 | (1 << 21)
                 | (1 << 19)
                 | (1 << 18)
+                | (1 << 17)
         );
     }
 }

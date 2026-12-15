@@ -176,6 +176,10 @@ pub enum DpeErrorCode {
     ArgumentNotSupported = 0x83,
     AlreadyInitialized = 0x84,
     InvalidParentLocality = 0x85,
+    // Stable identity extension, proposed in OCP Security PR #114. The proposal numbers these
+    // 0x86 and 0x87, which the X509 errors below already use, so they are renumbered here.
+    InvalidSvnOverride = 0x8A,
+    Unauthorized = 0x8B,
     // The following errors, are neither defined in the OCP Security spec, nor the TCG spec.
     // X509CsrUnset, X509InvalidState and X509SkipsExhausted are no longer produced: they guarded
     // encoder bookkeeping mistakes that the deferred-length API now rules out at compile time.
@@ -265,6 +269,8 @@ impl Display for DpeErrorCode {
             Self::InvalidResponseBuf => f.write_str("invalid response buffer"),
             Self::UninitializedResponseHeader => f.write_str("uninitialized response header"),
             Self::InvalidParentLocality => f.write_str("invalid parent locality"),
+            Self::InvalidSvnOverride => f.write_str("invalid SVN override"),
+            Self::Unauthorized => f.write_str("unauthorized"),
             Self::Platform(e) => write!(f, "platform error: {e}"),
             Self::Crypto(e) => write!(f, "crypto error: {e}"),
             Self::Validation(e) => write!(f, "validation error: {e}"),

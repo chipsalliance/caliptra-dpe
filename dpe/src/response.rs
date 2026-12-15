@@ -4,6 +4,8 @@ Licensed under the Apache-2.0 license.
 Abstract:
     DPE reponses and serialization.
 --*/
+#[cfg(not(feature = "disable_stable_identity"))]
+use crate::commands::{CertifyStableKeyCommand, SignStableKeyCommand};
 use crate::{
     commands::{CertifyKeyCommand, Command, DeriveContextCmd, SignCommand},
     context::ContextHandle,
@@ -94,6 +96,14 @@ impl Response {
                         .0,
                 ))
             }
+            #[cfg(all(feature = "p256", not(feature = "disable_stable_identity")))]
+            Command::CertifyStableKey(CertifyStableKeyCommand::P256(_)) => {
+                Response::CertifyKey(CertifyKeyResp::P256(
+                    CertifyKeyP256Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "p384")]
             Command::CertifyKey(CertifyKeyCommand::P384(_)) => {
                 Response::CertifyKey(CertifyKeyResp::P384(
@@ -102,8 +112,24 @@ impl Response {
                         .0,
                 ))
             }
+            #[cfg(all(feature = "p384", not(feature = "disable_stable_identity")))]
+            Command::CertifyStableKey(CertifyStableKeyCommand::P384(_)) => {
+                Response::CertifyKey(CertifyKeyResp::P384(
+                    CertifyKeyP384Resp::try_read_from_prefix(bytes)
+                        .map_err(|_e| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "ml-dsa")]
             Command::CertifyKey(CertifyKeyCommand::Mldsa87(_)) => {
+                Response::CertifyKey(CertifyKeyResp::Mldsa87(
+                    CertifyKeyMldsa87Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
+            #[cfg(all(feature = "ml-dsa", not(feature = "disable_stable_identity")))]
+            Command::CertifyStableKey(CertifyStableKeyCommand::Mldsa87(_)) => {
                 Response::CertifyKey(CertifyKeyResp::Mldsa87(
                     CertifyKeyMldsa87Resp::try_read_from_prefix(bytes)
                         .map_err(|_| DpeErrorCode::InvalidArgument)?
@@ -154,24 +180,56 @@ impl Response {
                     .map_err(|_| DpeErrorCode::InvalidArgument)?
                     .0,
             )),
+            #[cfg(all(feature = "p256", not(feature = "disable_stable_identity")))]
+            Command::SignStableKey(SignStableKeyCommand::P256(_)) => {
+                Response::Sign(SignResp::P256(
+                    SignP256Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "p384")]
             Command::Sign(SignCommand::P384(_)) => Response::Sign(SignResp::P384(
                 SignP384Resp::try_read_from_prefix(bytes)
                     .map_err(|_| DpeErrorCode::InvalidArgument)?
                     .0,
             )),
+            #[cfg(all(feature = "p384", not(feature = "disable_stable_identity")))]
+            Command::SignStableKey(SignStableKeyCommand::P384(_)) => {
+                Response::Sign(SignResp::P384(
+                    SignP384Resp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "ml-dsa")]
             Command::Sign(SignCommand::Mldsa87(_)) => Response::Sign(SignResp::Mldsa87(
                 SignMlDsaResp::try_read_from_prefix(bytes)
                     .map_err(|_| DpeErrorCode::InvalidArgument)?
                     .0,
             )),
+            #[cfg(all(feature = "ml-dsa", not(feature = "disable_stable_identity")))]
+            Command::SignStableKey(SignStableKeyCommand::Mldsa87(_)) => {
+                Response::Sign(SignResp::Mldsa87(
+                    SignMlDsaResp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             #[cfg(feature = "ml-dsa")]
             Command::Sign(SignCommand::Mldsa87Raw(_)) => Response::Sign(SignResp::Mldsa87(
                 SignMlDsaResp::try_read_from_prefix(bytes)
                     .map_err(|_| DpeErrorCode::InvalidArgument)?
                     .0,
             )),
+            #[cfg(all(feature = "ml-dsa", not(feature = "disable_stable_identity")))]
+            Command::SignStableKey(SignStableKeyCommand::Mldsa87Raw(_)) => {
+                Response::Sign(SignResp::Mldsa87(
+                    SignMlDsaResp::try_read_from_prefix(bytes)
+                        .map_err(|_| DpeErrorCode::InvalidArgument)?
+                        .0,
+                ))
+            }
             Command::UpdateContextMeasurement(_) => Response::UpdateContextMeasurement(
                 UpdateContextMeasurementResp::try_read_from_prefix(bytes)
                     .map_err(|_| DpeErrorCode::InvalidArgument)?
