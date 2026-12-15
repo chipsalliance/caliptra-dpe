@@ -176,6 +176,10 @@ pub enum DpeErrorCode {
     ArgumentNotSupported = 0x83,
     AlreadyInitialized = 0x84,
     InvalidParentLocality = 0x85,
+    // OCP Security spec, stable identity extension (OCP Security PR #114). The spec numbers these
+    // 0x86 and 0x87, which the X509 errors below already use, so they are renumbered here.
+    InvalidSvnOverride = 0x8A,
+    Unauthorized = 0x8B,
     // The following errors, are neither defined in the OCP Security spec, nor the TCG spec.
     // X509CsrUnset, X509InvalidState and X509SkipsExhausted are no longer produced: they guarded
     // encoder bookkeeping mistakes that the deferred-length API now rules out at compile time.
@@ -184,9 +188,6 @@ pub enum DpeErrorCode {
     X509InvalidState = 0x87,
     X509SkipsExhausted = 0x88,
     X509InvalidWidth = 0x89,
-    // Stable identity extension. The OCP spec numbers these 0x86 and 0x87, which are taken above.
-    InvalidSvnOverride = 0x8A,
-    Unauthorized = 0x8B,
     X509AlgorithmMismatch = 0x90,
     MaxTcis = 0x91,
     InvalidMutRefBuf = 0x92,

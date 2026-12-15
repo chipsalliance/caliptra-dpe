@@ -2,7 +2,7 @@
 use super::CommandExecution;
 use crate::{
     context::{ContextHandle, ContextType},
-    dpe_instance::{DpeEnv, DpeInstance, STABLE_CDI_LABEL},
+    dpe_instance::{CdiVariant, DpeEnv, DpeInstance},
     error::{DpeErrorCode, InternalErrorCode},
     okref, DpeProfile,
 };
@@ -165,13 +165,12 @@ impl CommandExecution for SignCommand<'_> {
         locality: u32,
         out: &mut dyn ResponseBuffer,
     ) -> Result<usize, DpeErrorCode> {
-        self.sign_with(dpe, env, locality, out, false)
+        self.sign_with(dpe, env, locality, out, CdiVariant::Standard)
     }
 }
 
 impl SignCommand<'_> {
-    /// Signs with a key derived from the CDI of `dice-derivation`, or from `stable-cdi-derivation`
-    /// when `stable` is set.
+    /// Signs with a key derived from the CDI selected by `variant`.
     #[inline(never)]
     pub(super) fn sign_with(
         &self,
@@ -179,7 +178,7 @@ impl SignCommand<'_> {
         env: &mut dyn DpeEnv,
         locality: u32,
         out: &mut dyn ResponseBuffer,
-        stable: bool,
+        variant: CdiVariant,
     ) -> Result<usize, DpeErrorCode> {
         let (handle, label, data) = match *self {
             #[cfg(feature = "p256")]
@@ -241,7 +240,7 @@ impl SignCommand<'_> {
             }
         }
 
-        let sig = sign(dpe, env, idx, label, &data, stable);
+        let sig = sign(dpe, env, idx, label, &data, variant);
         let sig_ref = okref(&sig)?;
 
         // Rotate the handle if it isn't the default context.
@@ -313,19 +312,20 @@ fn write_response(bytes: &[u8], out: &mut dyn ResponseBuffer) -> Result<usize, D
 /// * `env` - DPE environment containing Crypto and Platform implementations
 /// * `idx` - The index of the context where the measurement hash is computed from
 /// * `digest` - The data to be signed
-/// * `stable` - Derive the CDI with `stable-cdi-derivation` instead of `dice-derivation`
+/// * `variant` - Which CDI the key is derived from
 fn sign(
     dpe: &mut DpeInstance,
     env: &mut dyn DpeEnv,
     idx: usize,
     label: &[u8],
     data: &SignData,
-    stable: bool,
+    variant: CdiVariant,
 ) -> Result<Signature, DpeErrorCode> {
     let mut sig = Signature::zeroed(env.crypto().signature_algorithm());
-    let cdi_digest = dpe.compute_cdi_input_hash(env, idx, stable)?;
-    let cdi_label: &[u8] = if stable { STABLE_CDI_LABEL } else { b"DPE" };
-    let cdi = env.crypto().derive_cdi(&cdi_digest, cdi_label)?;
+    let cdi_digest = dpe.compute_cdi_input_hash(env, idx, variant)?;
+    let cdi = env
+        .crypto()
+        .derive_cdi(&cdi_digest, variant.cdi_label(b"DPE"))?;
     let profile = dpe.profile;
     let context = profile.key_context();
     let key_pair = cdi.derive_key_pair(label, context);

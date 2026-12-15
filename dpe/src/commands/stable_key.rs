@@ -12,7 +12,7 @@ use super::{
     SignP256Cmd, SignP384Cmd,
 };
 use crate::{
-    dpe_instance::{DpeEnv, DpeInstance},
+    dpe_instance::{CdiVariant, DpeEnv, DpeInstance},
     error::DpeErrorCode,
     DpeProfile,
 };
@@ -168,7 +168,7 @@ impl CommandExecution for CertifyStableKeyCommand<'_> {
             return Err(DpeErrorCode::InvalidArgument);
         }
 
-        cmd.certify(dpe, env, locality, out, true)
+        cmd.certify(dpe, env, locality, out, CdiVariant::Stable)
     }
 }
 
@@ -268,7 +268,8 @@ impl CommandExecution for SignStableKeyCommand<'_> {
     ) -> Result<usize, DpeErrorCode> {
         check_stable_identity_supported(env)?;
         self.svn_overrides().reject_overrides()?;
-        self.sign().sign_with(dpe, env, locality, out, true)
+        self.sign()
+            .sign_with(dpe, env, locality, out, CdiVariant::Stable)
     }
 }
 

@@ -2,7 +2,7 @@
 use super::CommandExecution;
 use crate::{
     context::ContextHandle,
-    dpe_instance::{DpeEnv, DpeInstance},
+    dpe_instance::{CdiVariant, DpeEnv, DpeInstance},
     error::{DpeErrorCode, InternalErrorCode},
     x509::{create_dpe_cert, CreateDpeCertArgs, CreateDpeCertResult},
     DpeFlags, DpeProfile,
@@ -135,13 +135,12 @@ impl CommandExecution for CertifyKeyCommand<'_> {
         locality: u32,
         out: &mut dyn ResponseBuffer,
     ) -> Result<usize, DpeErrorCode> {
-        self.certify(dpe, env, locality, out, false)
+        self.certify(dpe, env, locality, out, CdiVariant::Standard)
     }
 }
 
 impl CertifyKeyCommand<'_> {
-    /// Certifies a key, deriving the CDI with `stable-cdi-derivation` instead of
-    /// `dice-derivation` when `stable` is set.
+    /// Certifies a key derived from the CDI selected by `variant`.
     #[inline(never)]
     pub(super) fn certify(
         &self,
@@ -149,7 +148,7 @@ impl CertifyKeyCommand<'_> {
         env: &mut dyn DpeEnv,
         locality: u32,
         out: &mut dyn ResponseBuffer,
-        stable: bool,
+        variant: CdiVariant,
     ) -> Result<usize, DpeErrorCode> {
         let (handle, format, label) = match *self {
             #[cfg(feature = "p256")]
@@ -203,7 +202,7 @@ impl CertifyKeyCommand<'_> {
                 .state()
                 .flags
                 .contains(DpeFlags::MARK_DICE_EXTENSIONS_CRITICAL),
-            stable_cdi: stable,
+            cdi_variant: variant,
         };
 
         let response_header = self.response_header();

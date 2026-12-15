@@ -7,7 +7,7 @@
 
 use crate::{
     context::{Context, ContextHandle, RootToChildIter},
-    dpe_instance::{DpeEnv, STABLE_CDI_LABEL},
+    dpe_instance::{CdiVariant, DpeEnv},
     error::{DpeErrorCode, InternalErrorCode},
     tci::{TciMeasurement, TciNodeData},
     DpeInstance, DpeProfile,
@@ -1572,8 +1572,8 @@ pub(crate) struct CreateDpeCertArgs<'a> {
     pub ueid: &'a [u8],
     /// DICE extensions are marked as critical
     pub dice_extensions_are_critical: bool,
-    /// Derive the CDI with `stable-cdi-derivation` instead of from the measurement digest
-    pub stable_cdi: bool,
+    /// Which CDI the key is derived from
+    pub cdi_variant: CdiVariant,
 }
 
 /// Results for DPE cert or CSR creation.
@@ -1826,16 +1826,12 @@ fn create_dpe_cert_or_csr(
         .state()
         .get_active_context_pos(args.handle, args.locality)?;
     // The stable CDI SHALL NOT be exported.
-    if args.stable_cdi && matches!(cert_type, CertificateType::Exported) {
+    if args.cdi_variant != CdiVariant::Standard && matches!(cert_type, CertificateType::Exported) {
         return Err(DpeErrorCode::InvalidArgument);
     }
     // Measurement digests are not inputs to the stable CDI.
-    let digest = dpe.compute_cdi_input_hash(env, parent_idx, args.stable_cdi)?;
-    let cdi_label = if args.stable_cdi {
-        STABLE_CDI_LABEL
-    } else {
-        args.cdi_label
-    };
+    let digest = dpe.compute_cdi_input_hash(env, parent_idx, args.cdi_variant)?;
+    let cdi_label = args.cdi_variant.cdi_label(args.cdi_label);
     let (crypto, platform, state) = env.get();
 
     let mut exported_cdi_handle = None;
@@ -1898,7 +1894,7 @@ fn create_dpe_cert_or_csr(
         label: args.ueid,
         is_ca,
         supports_recursive,
-        svn_only: args.stable_cdi,
+        svn_only: args.cdi_variant != CdiVariant::Standard,
         subject_key_identifier,
         authority_key_identifier,
         subject_alt_name,
