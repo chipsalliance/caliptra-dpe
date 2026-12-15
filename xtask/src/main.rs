@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use std::path::Path;
 use std::process::Command;
 
+mod abi;
 mod x509_testdata;
 
 const PROFILES: &[&str] = &["ml-dsa", "p256", "p384", "hybrid"];
@@ -53,6 +54,8 @@ pub enum TestSubcommands {
     Unit,
     /// Run Go verification tests
     Verification,
+    /// Run Go client ABI tests against pinned simulator versions
+    Abi,
     /// Run cert parser tests
     Certs,
     /// Run panic check (verify firmware has no panic symbols)
@@ -208,6 +211,7 @@ fn run_test_command(args: &TestArgs) -> Result<()> {
     match &args.command {
         Some(TestSubcommands::Unit) => run_unit_tests()?,
         Some(TestSubcommands::Verification) => run_verification_tests()?,
+        Some(TestSubcommands::Abi) => abi::run_abi_tests()?,
         Some(TestSubcommands::Certs) => run_cert_parser_tests()?,
         Some(TestSubcommands::PanicCheck) => run_panic_checks()?,
         Some(TestSubcommands::Miri(args)) => run_miri_tests(args)?,
@@ -366,6 +370,10 @@ fn check_non_cfi_builds() -> Result<()> {
 }
 
 fn run_verification_tests() -> Result<()> {
+    Cmd::new("go")
+        .args(["test", "-v", "./..."])
+        .dir("verification/client")
+        .run()?;
     for profile in PROFILES {
         run_verification_test(profile, "rustcrypto")?;
     }

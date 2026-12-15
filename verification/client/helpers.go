@@ -10,20 +10,20 @@ import (
 )
 
 // checkRespHdr checks that the response header has all expected values and did not indicate an error.
-func checkRespHdr(hdr RespHdr) error {
+func checkRespHdr(hdr RespHdr, legacyErrors bool) error {
 	if hdr.Magic != RespMagic {
 		fmt.Println(hdr)
 		return errors.New("invalid response magic value")
 	}
 	if hdr.Status != 0 {
-		return Status(hdr.Status)
+		return normalizeStatus(uint32(hdr.Status), legacyErrors)
 	}
 	return nil
 }
 
 // execCommand executes the command. It returns the response header in the case of success, for internal use (i.e., GetProfile).
 // cmd must be a struct of fixed-size values (or pointer to such), and rsp must be a pointer to such a struct.
-func execCommand(t Transport, code CommandCode, profile Profile, cmd any, rsp any) (*RespHdr, *bytes.Reader, error) {
+func execCommand(t Transport, code CommandCode, profile Profile, legacyErrors bool, cmd any, rsp any) (*RespHdr, *bytes.Reader, error) {
 	hdr := CommandHdr{
 		magic:   CmdMagic,
 		cmd:     code,
@@ -45,7 +45,7 @@ func execCommand(t Transport, code CommandCode, profile Profile, cmd any, rsp an
 	if err = binary.Read(r, binary.LittleEndian, &respHdr); err != nil {
 		return nil, nil, err
 	}
-	if err = checkRespHdr(respHdr); err != nil {
+	if err = checkRespHdr(respHdr, legacyErrors); err != nil {
 		return nil, nil, err
 	}
 
