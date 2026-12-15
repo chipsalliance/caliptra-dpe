@@ -6,6 +6,10 @@
 //! rather than child context ownership. Unlike DeriveContext(RECURSIVE=true), this command
 //! bypasses the ALLOW_RECURSIVE check on the child; authorization comes from the parent handle.
 //!
+//! The command also sets the child's SVN to the value supplied by the parent. That SVN is the
+//! one reported in TcbInfo and used as the Stable SVN of the stable CDI. DPE applies no policy
+//! to it: the caller is responsible for deciding which SVN values are acceptable.
+//!
 //! Command ID: 0x80000000 (first vendor command slot).
 
 use super::CommandExecution;
@@ -30,7 +34,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 /// | 0x10      | HASH       | data              | New TCI measurement data.            |
 /// | 0x10+H    | U32        | reserved          | Reserved; must be zero.              |
 /// | 0x14+H    | U32        | tci_type          | INPUT_TYPE identifying the child.    |
-/// | 0x18+H    | U32        | reserved_svn      | Reserved; ignored by this command.   |
+/// | 0x18+H    | U32        | svn               | New SVN of the child context.        |
 #[repr(C, align(4))]
 #[derive(Debug, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct UpdateContextMeasurementCmd {
@@ -42,9 +46,8 @@ pub struct UpdateContextMeasurementCmd {
     pub reserved: u32,
     /// Identifies the direct child of parent_handle to update (matched by tci_type).
     pub tci_type: u32,
-    /// Reserved for future use; ignored by this command. SVN is fixed at context creation
-    /// via DeriveContext and cannot be updated here.
-    pub reserved_svn: u32,
+    /// New SVN of the child context. Replaces the SVN set by DeriveContext.
+    pub svn: u32,
 }
 
 impl CommandExecution for UpdateContextMeasurementCmd {
@@ -101,6 +104,7 @@ impl CommandExecution for UpdateContextMeasurementCmd {
 
         // Extend the child's TCI: tci_cumulative = HASH(tci_cumulative || INPUT_DATA).
         dpe.add_tci_measurement(env.crypto(), &mut tmp_child, &self.data, child_locality)?;
+        tmp_child.tci.svn = self.svn;
 
         // Rotate the parent handle; parent is always retained (as if RETAIN_PARENT_CONTEXT).
         let mut tmp_parent = *env
@@ -216,7 +220,7 @@ mod tests {
             data: TciMeasurement([0xab; TCI_SIZE]),
             reserved: 0,
             tci_type: 1,
-            reserved_svn: 0,
+            svn: 0,
         }
         .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
         .unwrap())
@@ -254,7 +258,7 @@ mod tests {
                 data: TciMeasurement([0; TCI_SIZE]),
                 reserved: 0,
                 tci_type: 0,
-                reserved_svn: 0,
+                svn: 0,
             }
             .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
         );
@@ -274,7 +278,7 @@ mod tests {
                 data: TciMeasurement([0; TCI_SIZE]),
                 reserved: 0,
                 tci_type: 0,
-                reserved_svn: 0,
+                svn: 0,
             }
             .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
         );
@@ -303,14 +307,14 @@ mod tests {
                 data: TciMeasurement([0; TCI_SIZE]),
                 reserved: 0,
                 tci_type: 99,
-                reserved_svn: 0,
+                svn: 0,
             }
             .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
         );
     }
 
     #[test]
-    fn test_reserved_svn_ignored() {
+    fn test_svn_updated() {
         CfiCounter::reset_for_test();
         let mut state = State::new(
             Support::AUTO_INIT
@@ -322,17 +326,50 @@ mod tests {
         test_env!(env, &mut state);
         let mut dpe = DpeInstance::new(&mut env, DPE_PROFILE).unwrap();
 
-        let (parent_handle, _child_handle) = setup_parent_and_child(&mut dpe, &mut env, 1);
+        let (parent_handle, child_handle) = setup_parent_and_child(&mut dpe, &mut env, 1);
+        let child_idx = env
+            .state
+            .get_active_context_pos(&child_handle, TEST_LOCALITIES[0])
+            .unwrap();
+        assert_eq!(0, env.state.contexts[child_idx].tci.svn);
 
-        // A non-zero reserved_svn must be silently ignored (not rejected).
-        assert!(UpdateContextMeasurementCmd {
+        let resp = match (UpdateContextMeasurementCmd {
             parent_handle,
             data: TciMeasurement([0; TCI_SIZE]),
             reserved: 0,
             tci_type: 1,
-            reserved_svn: 0xff,
-        }
+            svn: 7,
+        })
         .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
-        .is_ok());
+        .unwrap()
+        {
+            Response::UpdateContextMeasurement(resp) => resp,
+            _ => panic!("unexpected response"),
+        };
+        let child_idx = env
+            .state
+            .get_active_context_pos(&resp.new_context_handle, TEST_LOCALITIES[0])
+            .unwrap();
+        assert_eq!(7, env.state.contexts[child_idx].tci.svn);
+
+        // DPE applies no SVN policy: the SVN may also decrease.
+        let resp = match (UpdateContextMeasurementCmd {
+            parent_handle: resp.new_parent_context_handle,
+            data: TciMeasurement([0; TCI_SIZE]),
+            reserved: 0,
+            tci_type: 1,
+            svn: 3,
+        })
+        .execute(&mut dpe, &mut env, TEST_LOCALITIES[0])
+        .unwrap()
+        {
+            Response::UpdateContextMeasurement(resp) => resp,
+            _ => panic!("unexpected response"),
+        };
+        let child_idx = env
+            .state
+            .get_active_context_pos(&resp.new_context_handle, TEST_LOCALITIES[0])
+            .unwrap();
+        assert_eq!(3, env.state.contexts[child_idx].tci.svn);
     }
 }

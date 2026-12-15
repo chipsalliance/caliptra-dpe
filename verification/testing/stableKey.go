@@ -243,7 +243,7 @@ func TestStableKeyIndependentOfMeasurements(d client.TestDPEInstance, c client.D
 	stableBefore := stableKey(childA)
 	diceBefore := diceKey(childA)
 
-	ucm, err := c.UpdateContextMeasurement(parentHandle, update, typeA)
+	ucm, err := c.UpdateContextMeasurement(parentHandle, update, typeA, 0)
 	if err != nil {
 		t.Fatalf("[FATAL]: UpdateContextMeasurement failed: %v", err)
 	}
@@ -257,6 +257,17 @@ func TestStableKeyIndependentOfMeasurements(d client.TestDPEInstance, c client.D
 	}
 	if samePub(diceBefore, diceAfter) {
 		t.Errorf("[ERROR]: The CertifyKey key must change when a measurement is updated")
+	}
+
+	// The stable key depends on the SVN, which UpdateContextMeasurement sets.
+	ucm, err = c.UpdateContextMeasurement(parentHandle, update, typeA, 1)
+	if err != nil {
+		t.Fatalf("[FATAL]: UpdateContextMeasurement with a new SVN failed: %v", err)
+	}
+	*childA = ucm.NewContextHandle
+	*parentHandle = ucm.NewParentContextHandle
+	if samePub(stableBefore, stableKey(childA)) {
+		t.Errorf("[ERROR]: The stable key must change when the SVN is updated")
 	}
 
 	childB := derive(typeB)

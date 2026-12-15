@@ -306,9 +306,8 @@ type UpdateContextMeasurementCmd[Digest DigestAlgorithm] struct {
 	InputData           Digest
 	Reserved            uint32
 	TciType             uint32
-	// ReservedSvn is reserved for future use and ignored by this command.
-	// SVN is fixed at context creation and cannot be changed by UpdateContextMeasurement.
-	ReservedSvn uint32
+	// Svn is the new SVN of the child context. It replaces the SVN set by DeriveContext.
+	Svn uint32
 }
 
 // UpdateContextMeasurementResp is the output response from UpdateContextMeasurement.
@@ -1148,7 +1147,8 @@ func CalculateExternalMu(msg []byte, pubKey []byte) []byte {
 // UpdateContextMeasurement calls the vendor DPE UpdateContextMeasurement command.
 // It updates the TCI of the direct child of parentHandle whose tci_type matches tciType,
 // using authorization from the parent context handle rather than the child context handle.
-func (c *DPEABI[_, Digest, _, _, _]) UpdateContextMeasurement(parentHandle *ContextHandle, inputData []byte, tciType uint32) (*UpdateContextMeasurementResp, error) {
+// It also sets the SVN of that child to svn.
+func (c *DPEABI[_, Digest, _, _, _]) UpdateContextMeasurement(parentHandle *ContextHandle, inputData []byte, tciType uint32, svn uint32) (*UpdateContextMeasurementResp, error) {
 	if len(inputData) != DigestLen[Digest]() {
 		return nil, fmt.Errorf("invalid digest length")
 	}
@@ -1163,7 +1163,7 @@ func (c *DPEABI[_, Digest, _, _, _]) UpdateContextMeasurement(parentHandle *Cont
 		InputData:           input,
 		Reserved:            0,
 		TciType:             tciType,
-		ReservedSvn:         0,
+		Svn:                 svn,
 	}
 
 	var resp UpdateContextMeasurementResp
