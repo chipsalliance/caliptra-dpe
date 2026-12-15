@@ -176,7 +176,7 @@ pub enum DpeErrorCode {
     ArgumentNotSupported = 0x83,
     AlreadyInitialized = 0x84,
     InvalidParentLocality = 0x85,
-    // OCP Security spec, stable identity extension (OCP Security PR #114). The spec numbers these
+    // Stable identity extension, proposed in OCP Security PR #114. The proposal numbers these
     // 0x86 and 0x87, which the X509 errors below already use, so they are renumbered here.
     InvalidSvnOverride = 0x8A,
     Unauthorized = 0x8B,
