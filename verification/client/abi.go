@@ -3,8 +3,8 @@
 package client
 
 import (
-	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -59,53 +59,82 @@ type profileCommandCodes struct {
 	RotateContextHandle      CommandCode
 	DestroyContext           CommandCode
 	GetCertificateChain      CommandCode
+	ExtendTci                CommandCode
 	UpdateContextMeasurement CommandCode
 }
 
-// profileInfo holds constants defined in a specific version of the DPE iRoT
-// profile.
+// profileInfo holds constants and ABI layout flags defined in a specific
+// version of the DPE iRoT profile (one canonical ABI per minor version).
 type profileInfo struct {
-	MajorVersion uint16
-	MinorVersion uint16
-	Codes        profileCommandCodes
+	MajorVersion             uint16
+	MinorVersion             uint16
+	Codes                    profileCommandCodes
+	DestroyHasFlags          bool
+	DeriveHasSvn             bool
+	RecursiveReturnsInParent bool
+	SupportsCdiExport        bool
+	SupportsAllowRecursive   bool
+	SupportsUpdateMeas       bool
+	SupportsSignRaw          bool
+	SupportsSignRawCtx       bool
+	LegacyErrorCodes         bool
 }
 
-// getProfileInfoV08 returns profile info for v0.8 of the DPE iRoT profile
-func getProfileInfoV08() profileInfo {
-	return profileInfo{
-		Codes: profileCommandCodes{
-			GetProfile:               0x1,
-			InitializeContext:        0x5,
-			DeriveContext:            0x6,
-			CertifyKey:               0x7,
-			Sign:                     0x8,
-			RotateContextHandle:      0xE,
-			DestroyContext:           0xF,
-			GetCertificateChain:      0x80,
-			UpdateContextMeasurement: 0x80000000,
-		},
-		MajorVersion: 0,
-		MinorVersion: 8,
-	}
-}
+const destroyDescendantsFlag uint32 = 1 << 31
 
-// getProfileInfoV09 returns profile info for v0.9 of the DPE iRoT profile
-func getProfileInfoV09() profileInfo {
-	return profileInfo{
-		Codes: profileCommandCodes{
-			GetProfile:               0x1,
-			InitializeContext:        0x7,
-			DeriveContext:            0x8,
-			CertifyKey:               0x9,
-			Sign:                     0xa,
-			RotateContextHandle:      0xe,
-			DestroyContext:           0xf,
-			GetCertificateChain:      0x10,
-			UpdateContextMeasurement: 0x80000000,
-		},
-		MajorVersion: 0,
-		MinorVersion: 9,
+// getProfileInfo returns the canonical ABI specification for the given DPE
+// profile major and minor version (v0.8 and newer).
+func getProfileInfo(major, minor uint16) (profileInfo, error) {
+	if major != 0 || minor < 8 {
+		return profileInfo{}, fmt.Errorf("unknown DPE profile version %d.%d", major, minor)
 	}
+
+	if minor == 8 {
+		return profileInfo{
+			MajorVersion: major,
+			MinorVersion: minor,
+			Codes: profileCommandCodes{
+				GetProfile:          0x1,
+				InitializeContext:   0x5,
+				DeriveContext:       0x6,
+				CertifyKey:          0x7,
+				Sign:                0x8,
+				RotateContextHandle: 0xE,
+				DestroyContext:      0xF,
+				GetCertificateChain: 0x80,
+				ExtendTci:           0x81,
+			},
+			DestroyHasFlags:  true,
+			LegacyErrorCodes: true,
+		}, nil
+	}
+
+	info := profileInfo{
+		MajorVersion: major,
+		MinorVersion: minor,
+		Codes: profileCommandCodes{
+			GetProfile:          0x1,
+			InitializeContext:   0x7,
+			DeriveContext:       0x8,
+			CertifyKey:          0x9,
+			Sign:                0xa,
+			RotateContextHandle: 0xe,
+			DestroyContext:      0xf,
+			GetCertificateChain: 0x10,
+		},
+		RecursiveReturnsInParent: minor == 9,
+		SupportsCdiExport:        minor >= 12,
+		DeriveHasSvn:             minor >= 13,
+		SupportsAllowRecursive:   minor >= 13,
+		SupportsUpdateMeas:       minor >= 13,
+		SupportsSignRaw:          minor >= 13,
+		SupportsSignRawCtx:       minor >= 14,
+		LegacyErrorCodes:         minor <= 12,
+	}
+	if info.SupportsUpdateMeas {
+		info.Codes.UpdateContextMeasurement = 0x80000000
+	}
+	return info, nil
 }
 
 // CommandHdr is the DPE command header common to all commands
@@ -403,14 +432,9 @@ func newDPEABI[C Curve, D DigestAlgorithm, Cert DPECertificate, SD DigestAlgorit
 		return nil, err
 	}
 
-	var constants profileInfo
-	if rsp.MajorVersion == 0 && rsp.MinorVersion == 8 {
-		constants = getProfileInfoV08()
-	} else if rsp.MajorVersion == 0 && rsp.MinorVersion >= 9 {
-		// All current versions >= 9 use the same constants
-		constants = getProfileInfoV09()
-	} else {
-		return nil, fmt.Errorf("unknown DPE profile version %d.%d", rsp.MajorVersion, rsp.MinorVersion)
+	constants, err := getProfileInfo(rsp.MajorVersion, rsp.MinorVersion)
+	if err != nil {
+		return nil, err
 	}
 
 	return &DPEABI[C, D, Cert, SD, S]{
@@ -421,6 +445,7 @@ func newDPEABI[C Curve, D DigestAlgorithm, Cert DPECertificate, SD DigestAlgorit
 		MinorVersion: rsp.MinorVersion,
 		VendorID:     rsp.VendorID,
 		VendorSku:    rsp.VendorSku,
+		MaxTciNodes:  rsp.MaxTciNodes,
 		Flags:        rsp.Flags,
 	}, nil
 }
@@ -454,7 +479,7 @@ func NewDPEABIMldsa87(t Transport) (*DPEABIMldsa87, error) {
 func (c *DPEABI[_, _, _, _, _]) InitializeContextABI(cmd *InitCtxCmd) (*InitCtxResp, error) {
 	var respStruct InitCtxResp
 
-	if _, _, err := execCommand(c.transport, c.constants.Codes.InitializeContext, c.Profile, cmd, &respStruct); err != nil {
+	if _, _, err := execCommand(c.transport, c.constants.Codes.InitializeContext, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct); err != nil {
 		return nil, err
 	}
 
@@ -489,7 +514,7 @@ func getProfile(t Transport) (*GetProfileResp, error) {
 
 	// GetProfile command code is 1 in all revisions of the spec
 	getProfile := CommandCode(0x1)
-	respHdr, _, err := execCommand(t, getProfile, 0, cmd, &respStruct)
+	respHdr, _, err := execCommand(t, getProfile, 0, false, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +541,18 @@ func (c *DPEABI[_, _, _, _, _]) DestroyContextABI(cmd *DestroyCtxCmd) error {
 	// DestroyContext does not return any parameters.
 	respStruct := struct{}{}
 
-	if _, _, err := execCommand(c.transport, c.constants.Codes.DestroyContext, c.Profile, cmd, &respStruct); err != nil {
+	var wireCmd any = cmd
+	if c.constants.DestroyHasFlags {
+		wireCmd = struct {
+			Handle ContextHandle
+			Flags  uint32
+		}{
+			Handle: cmd.handle,
+			Flags:  destroyDescendantsFlag,
+		}
+	}
+
+	if _, _, err := execCommand(c.transport, c.constants.Codes.DestroyContext, c.Profile, c.constants.LegacyErrorCodes, wireCmd, &respStruct); err != nil {
 		return err
 	}
 
@@ -534,7 +570,7 @@ func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyKeyABI(cmd *CertifyK
 			CertificateSize  uint32
 		}{}
 
-		_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, cmd, &respStruct)
+		_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct)
 		if err != nil {
 			return nil, err
 		}
@@ -564,7 +600,7 @@ func (c *DPEABI[CurveParameter, Digest, Cert, _, _]) CertifyKeyABI(cmd *CertifyK
 		CertificateSize   uint32
 	}{}
 
-	_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, cmd, &respStruct)
+	_, r, err := execCommand(c.transport, c.constants.Codes.CertifyKey, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -599,12 +635,11 @@ func (c *DPEABI[_, _, _, _, _]) GetCertificateChainABI() (*GetCertificateChainRe
 
 	for {
 		respStruct := struct {
-			CertificateSize  uint32
-			CertificateChain [2048]byte
+			CertificateSize uint32
 		}{}
 
-		_, _, err := execCommand(c.transport, c.constants.Codes.GetCertificateChain, c.Profile, cmd, &respStruct)
-		if err == StatusInvalidArgument {
+		_, r, err := execCommand(c.transport, c.constants.Codes.GetCertificateChain, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct)
+		if errors.Is(err, StatusInvalidArgument) {
 			// This indicates that there are no more bytes to be read in certificate chain
 			break
 		} else if err != nil {
@@ -612,7 +647,16 @@ func (c *DPEABI[_, _, _, _, _]) GetCertificateChainABI() (*GetCertificateChainRe
 			return nil, err
 		}
 
-		certs.CertificateChain = append(certs.CertificateChain, respStruct.CertificateChain[:respStruct.CertificateSize]...)
+		if respStruct.CertificateSize > MaxChunkSize {
+			return nil, fmt.Errorf("DPE reported a %d-byte cert chunk, which was larger than %d", respStruct.CertificateSize, MaxChunkSize)
+		}
+
+		chunk := make([]byte, respStruct.CertificateSize)
+		if err := binary.Read(r, binary.LittleEndian, &chunk); err != nil {
+			return nil, err
+		}
+
+		certs.CertificateChain = append(certs.CertificateChain, chunk...)
 		if MaxChunkSize > respStruct.CertificateSize {
 			break
 		}
@@ -628,15 +672,70 @@ func (c *DPEABI[_, _, _, _, _]) GetCertificateChainABI() (*GetCertificateChainRe
 
 // DeriveContextABI calls DPE DeriveContext command.
 func (c *DPEABI[_, Digest, Cert, _, _]) DeriveContextABI(cmd *DeriveContextReq[Digest]) (*DeriveContextResp, error) {
+	// v0.8 used a dedicated ExtendTci command instead of DeriveContext(Recursive).
+	if c.constants.Codes.ExtendTci != 0 && cmd.Flags&Recursive != 0 {
+		if cmd.Flags != Recursive {
+			return nil, StatusArgumentNotSupported
+		}
+		extendCmd := struct {
+			ContextHandle ContextHandle
+			InputData     Digest
+		}{
+			ContextHandle: cmd.ContextHandle,
+			InputData:     cmd.InputData,
+		}
+		var extendResp struct {
+			NewContextHandle ContextHandle
+		}
+		if _, _, err := execCommand(c.transport, c.constants.Codes.ExtendTci, c.Profile, c.constants.LegacyErrorCodes, extendCmd, &extendResp); err != nil {
+			return nil, err
+		}
+		return &DeriveContextResp{
+			NewContextHandle: extendResp.NewContextHandle,
+		}, nil
+	}
+
+	if !c.constants.SupportsCdiExport && cmd.Flags&(CdiExport|CreateCertificate|AllowNewContextToExport) != 0 {
+		return nil, StatusArgumentNotSupported
+	}
+
+	flags := cmd.Flags
+	// Prior to v0.13, child contexts allowed recursive updates by default and
+	// did not define the AllowRecursive opt-in bit.
+	if !c.constants.SupportsAllowRecursive {
+		flags &^= AllowRecursive
+	}
+
+	var wireCmd any
+	if c.constants.DeriveHasSvn {
+		cmdCopy := *cmd
+		cmdCopy.Flags = flags
+		wireCmd = &cmdCopy
+	} else {
+		wireCmd = struct {
+			ContextHandle  ContextHandle
+			InputData      Digest
+			Flags          DeriveContextFlags
+			TciType        uint32
+			TargetLocality uint32
+		}{
+			ContextHandle:  cmd.ContextHandle,
+			InputData:      cmd.InputData,
+			Flags:          flags,
+			TciType:        cmd.TciType,
+			TargetLocality: cmd.TargetLocality,
+		}
+	}
+
 	// Define an anonymous struct for the response, because the shape changes if exportCdi is set.
-	if cmd.Flags&CdiExport == CdiExport {
+	if flags&CdiExport == CdiExport {
 		respStruct := struct {
 			NewContextHandle    [16]byte
 			ParentContextHandle [16]byte
 			ExportedCdi         [32]byte
 			CertificateSize     uint32
 		}{}
-		_, r, err := execCommand(c.transport, c.constants.Codes.DeriveContext, c.Profile, cmd, &respStruct)
+		_, r, err := execCommand(c.transport, c.constants.Codes.DeriveContext, c.Profile, c.constants.LegacyErrorCodes, wireCmd, &respStruct)
 		if err != nil {
 			return nil, err
 		}
@@ -653,28 +752,35 @@ func (c *DPEABI[_, Digest, Cert, _, _]) DeriveContextABI(cmd *DeriveContextReq[D
 			CertificateSize:     respStruct.CertificateSize,
 			NewCertificate:      cert,
 		}, nil
-	} else {
-		respStruct := struct {
-			NewContextHandle    [16]byte
-			ParentContextHandle [16]byte
-		}{}
-		_, _, err := execCommand(c.transport, c.constants.Codes.DeriveContext, c.Profile, cmd, &respStruct)
-		if err != nil {
-			return nil, err
-		}
-
-		return &DeriveContextResp{
-			NewContextHandle:    respStruct.NewContextHandle,
-			ParentContextHandle: respStruct.ParentContextHandle,
-		}, nil
 	}
+
+	respStruct := struct {
+		NewContextHandle    [16]byte
+		ParentContextHandle [16]byte
+	}{}
+	_, _, err := execCommand(c.transport, c.constants.Codes.DeriveContext, c.Profile, c.constants.LegacyErrorCodes, wireCmd, &respStruct)
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &DeriveContextResp{
+		NewContextHandle:    respStruct.NewContextHandle,
+		ParentContextHandle: respStruct.ParentContextHandle,
+	}
+	// v0.9 returned the rotated handle for recursive updates in ParentContextHandle.
+	if c.constants.RecursiveReturnsInParent && flags&Recursive != 0 &&
+		resp.NewContextHandle == DefaultContextHandle && resp.ParentContextHandle != DefaultContextHandle {
+		resp.NewContextHandle = resp.ParentContextHandle
+		resp.ParentContextHandle = DefaultContextHandle
+	}
+	return resp, nil
 }
 
 // RotateContextABI calls DPE RotateContextHandle command.
 func (c *DPEABI[_, Digest, _, _, _]) RotateContextABI(cmd *RotateContextHandleCmd) (*RotatedContextHandle, error) {
 	var respStruct RotatedContextHandle
 
-	_, _, err := execCommand(c.transport, c.constants.Codes.RotateContextHandle, c.Profile, cmd, &respStruct)
+	_, _, err := execCommand(c.transport, c.constants.Codes.RotateContextHandle, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +792,7 @@ func (c *DPEABI[_, Digest, _, _, _]) RotateContextABI(cmd *RotateContextHandleCm
 func (c *DPEABI[_, Digest, _, SignData, Signature]) SignABI(cmd *SignReq[Digest, SignData]) (*SignResp[Signature], error) {
 	var respStruct SignResp[Signature]
 
-	_, _, err := execCommand(c.transport, c.constants.Codes.Sign, c.Profile, cmd, &respStruct)
+	_, _, err := execCommand(c.transport, c.constants.Codes.Sign, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct)
 	if err != nil {
 		return nil, err
 	}
@@ -866,13 +972,22 @@ func (c *DPEABI[_, Digest, _, SignData, Signature]) Sign(handle *ContextHandle, 
 
 // SignRaw calls DPE Sign command with raw data
 func (c *DPEABI[_, Digest, _, _, Signature]) SignRaw(handle *ContextHandle, label []byte, rawData []byte) (*DPESignedHash, error) {
+	if !c.constants.SupportsSignRaw {
+		return nil, StatusArgumentNotSupported
+	}
 	return c.signRaw(handle, label, SignFlagIsRaw, rawData)
 }
 
 // SignRawWithContext calls DPE Sign command with raw data and a FIPS 204 context string.
 func (c *DPEABI[_, Digest, _, _, Signature]) SignRawWithContext(handle *ContextHandle, label []byte, context []byte, message []byte) (*DPESignedHash, error) {
+	if !c.constants.SupportsSignRawCtx {
+		return nil, StatusArgumentNotSupported
+	}
 	if len(context) > 255 {
 		return nil, fmt.Errorf("context length %d exceeds maximum of 255 bytes", len(context))
+	}
+	if len(message) > SignRawMaxSize-1-len(context) {
+		return nil, fmt.Errorf("raw data too large")
 	}
 	rawData := make([]byte, 1+len(context)+len(message))
 	rawData[0] = byte(len(context))
@@ -912,42 +1027,11 @@ func (c *DPEABI[_, Digest, _, _, Signature]) signRaw(handle *ContextHandle, labe
 		RawData:       rawBuf,
 	}
 
-	buf := &bytes.Buffer{}
-	if err := binary.Write(buf, binary.LittleEndian, cmd); err != nil {
-		return nil, err
-	}
-
-	// Send command
-	hdr := CommandHdr{
-		magic:   CmdMagic,
-		cmd:     c.constants.Codes.Sign,
-		profile: c.Profile,
-	}
-	cmdBuf := &bytes.Buffer{}
-	binary.Write(cmdBuf, binary.LittleEndian, hdr)
-	cmdBuf.Write(buf.Bytes())
-
-	resp, err := c.transport.SendCmd(cmdBuf.Bytes())
-	if err != nil {
-		return nil, err
-	}
-
-	respHdr := RespHdr{}
-	r := bytes.NewReader(resp)
-	if err := binary.Read(r, binary.LittleEndian, &respHdr); err != nil {
-		return nil, err
-	}
-	if err := checkRespHdr(respHdr); err != nil {
-		return nil, err
-	}
-
-	// Parse response based on profile
 	respStruct := struct {
 		NewContextHandle [16]byte
 		Signature        Mldsa87Signature
-		Padding          [1]byte
 	}{}
-	if err := binary.Read(r, binary.LittleEndian, &respStruct); err != nil {
+	if _, _, err := execCommand(c.transport, c.constants.Codes.Sign, c.Profile, c.constants.LegacyErrorCodes, cmd, &respStruct); err != nil {
 		return nil, err
 	}
 	return &DPESignedHash{
@@ -1011,6 +1095,10 @@ func CalculateExternalMu(msg []byte, pubKey []byte) []byte {
 // It updates the TCI of the direct child of parentHandle whose tci_type matches tciType,
 // using authorization from the parent context handle rather than the child context handle.
 func (c *DPEABI[_, Digest, _, _, _]) UpdateContextMeasurement(parentHandle *ContextHandle, inputData []byte, tciType uint32) (*UpdateContextMeasurementResp, error) {
+	if !c.constants.SupportsUpdateMeas {
+		return nil, StatusInvalidCommand
+	}
+
 	if len(inputData) != DigestLen[Digest]() {
 		return nil, fmt.Errorf("invalid digest length")
 	}
@@ -1029,7 +1117,7 @@ func (c *DPEABI[_, Digest, _, _, _]) UpdateContextMeasurement(parentHandle *Cont
 	}
 
 	var resp UpdateContextMeasurementResp
-	_, _, err = execCommand(c.transport, c.constants.Codes.UpdateContextMeasurement, c.Profile, cmd, &resp)
+	_, _, err = execCommand(c.transport, c.constants.Codes.UpdateContextMeasurement, c.Profile, c.constants.LegacyErrorCodes, cmd, &resp)
 	if err != nil {
 		return nil, err
 	}

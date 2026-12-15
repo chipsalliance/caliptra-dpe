@@ -34,7 +34,64 @@ const (
 	StatusPlatformError   Status = 0x01000000
 	StatusCryptoError     Status = 0x02000000
 	StatusValidationError Status = 0x03000000
+
+	compoundErrorMask Status = 0xFF000000
 )
+
+// Legacy wire status codes used by DPE profile versions <= 0.12 (before OCP v0.13 error renumbering).
+const (
+	legacyStatusArgumentNotSupported uint32 = 0x4
+	legacyStatusInvalidHandle        uint32 = 0x1000
+	legacyStatusInvalidLocality      uint32 = 0x1001
+	legacyStatusMaxTCIs              uint32 = 0x1003
+	legacyStatusPlatformError        uint32 = 0x1004
+	legacyStatusCryptoError          uint32 = 0x1005
+	legacyStatusHashError            uint32 = 0x1006
+	legacyStatusRandError            uint32 = 0x1007
+)
+
+// normalizeStatus translates wire status codes into canonical Status values.
+// For profile versions <= 0.12 (legacy == true), legacy status codes are mapped
+// to their canonical OCP v0.13+ equivalents.
+func normalizeStatus(raw uint32, legacy bool) Status {
+	if !legacy {
+		return Status(raw)
+	}
+	switch raw {
+	case legacyStatusArgumentNotSupported:
+		return StatusArgumentNotSupported
+	case legacyStatusInvalidHandle:
+		return StatusInvalidHandle
+	case legacyStatusInvalidLocality:
+		return StatusInvalidLocality
+	case legacyStatusMaxTCIs:
+		return StatusMaxTCIs
+	case legacyStatusPlatformError:
+		return StatusPlatformError
+	case legacyStatusCryptoError, legacyStatusHashError, legacyStatusRandError:
+		return StatusCryptoError
+	default:
+		return Status(raw)
+	}
+}
+
+// Is supports matching compound status codes (which OR a detail code into the
+// lower 24 bits) against their base Status constant via errors.Is.
+func (s Status) Is(target error) bool {
+	t, ok := target.(Status)
+	if !ok {
+		return false
+	}
+	if s == t {
+		return true
+	}
+	switch t {
+	case StatusPlatformError, StatusCryptoError, StatusValidationError:
+		return s&compoundErrorMask == t
+	default:
+		return false
+	}
+}
 
 // Error returns an informational string for all DPE error codes
 func (s Status) Error() string {
@@ -74,6 +131,15 @@ func (s Status) Error() string {
 	case StatusValidationError:
 		return "validation error"
 	default:
-		return fmt.Sprintf("unrecognized status code 0x%0x", uint32(s))
+		switch s & compoundErrorMask {
+		case StatusPlatformError:
+			return fmt.Sprintf("error internal to platform (0x%08x)", uint32(s))
+		case StatusCryptoError:
+			return fmt.Sprintf("cryptography error (0x%08x)", uint32(s))
+		case StatusValidationError:
+			return fmt.Sprintf("validation error (0x%08x)", uint32(s))
+		default:
+			return fmt.Sprintf("unrecognized status code 0x%0x", uint32(s))
+		}
 	}
 }
