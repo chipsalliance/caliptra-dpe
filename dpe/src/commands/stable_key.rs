@@ -4,7 +4,7 @@
 //! like CertifyKey and Sign, except that the key is derived from the stable CDI of
 //! `stable-cdi-derivation` instead of the CDI of `dice-derivation`.
 //!
-//! The Stable SVN of every node in the Context TCB is that node's SVN. Per-node SVN overrides
+//! The SVN of every node in the Context TCB is that node's SVN. Per-node SVN overrides
 //! (`SVN_OVERRIDES`) are part of the ABI but not supported.
 
 use super::{

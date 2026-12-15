@@ -7,7 +7,7 @@
 //! bypasses the ALLOW_RECURSIVE check on the child; authorization comes from the parent handle.
 //!
 //! The command also sets the child's SVN to the value supplied by the parent. That SVN is the
-//! one reported in TcbInfo and used as the Stable SVN of the stable CDI. DPE applies no policy
+//! one reported in TcbInfo and used as the SVN input of the stable CDI. DPE applies no policy
 //! to it: the caller is responsible for deciding which SVN values are acceptable.
 //!
 //! Command ID: 0x80000000 (first vendor command slot).

@@ -29,7 +29,7 @@ impl TciNodeData {
         }
     }
 
-    /// Node encoding for `ocp.derive.stable-cdi-*`, using this node's SVN as its Stable SVN.
+    /// Node encoding for `ocp.derive.stable-cdi-*`, using this node's SVN.
     ///
     /// `LE32(len(VENDOR)) || LE32(len(MODEL)) || LE32(TYPE) || LE32(SVN) || "DPE_STABLE"`. This
     /// implementation records no Vendor or Model, so both have length 0.

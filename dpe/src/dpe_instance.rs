@@ -331,7 +331,7 @@ impl DpeInstance {
     /// [`CdiVariant::Stable`] it is the input of the stable CDI,
     /// `derive_cdi(digest, STABLE_CDI_LABEL)`: measurement digests and internal inputs are left
     /// out and each node contributes only its stable CDI node encoding, that is its type and
-    /// Stable SVN.
+    /// SVN.
     ///
     /// NOTE: `ocp.derive.stable-cdi-*` as currently drafted applies one KDF step per node
     /// instead. This hashes the same node encodings in the same order and applies a single KDF
